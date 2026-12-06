@@ -244,6 +244,10 @@ func (m *Manager) reconcile(ctx context.Context) {
 	}
 	m.lowStreak = 0
 
+	subIDs := map[string]bool{}
+	for _, s := range subs {
+		subIDs[s.ID] = true
+	}
 	for id, node := range observed {
 		rec := m.state.Nodes[id]
 		if rec == nil {
@@ -253,6 +257,9 @@ func (m *Manager) reconcile(ctx context.Context) {
 		}
 		rec.Name, rec.Region = node.Name, node.Region
 		rec.SubscriptionID, rec.Subscription = node.SubscriptionID, node.Subscription
+		// Chain/manual proxies are not part of any subscription: keep them out
+		// of health math so they never look like dead nodes.
+		rec.Manual = len(subIDs) > 0 && !subIDs[node.SubscriptionID]
 		rec.RemovedAt = nil
 		rec.SubscriptionIdx = 0
 		if rec.Status == "removed" {
@@ -488,6 +495,12 @@ func (m *Manager) snapshotLocked() Snapshot {
 	summary := Summary{Subscriptions: len(m.state.Subscriptions), Policies: len(m.state.Policies)}
 	for _, rec := range m.state.Nodes {
 		copied := *rec
+		if rec.Manual {
+			copied.Status = "manual"
+			summary.Manual++
+			nodes = append(nodes, copied)
+			continue
+		}
 		switch {
 		case rec.Status == "removed":
 			summary.Removed++

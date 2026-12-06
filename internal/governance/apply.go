@@ -59,21 +59,6 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 		}
 	}
 	now := time.Now().UTC()
-	var desired []Policy
-	for _, p := range policies {
-		if len(allow) > 0 && !allow[p.SourceGroup] {
-			continue
-		}
-		if p.Enabled && p.HealthyMembers >= 4 && p.ProviderCount >= 2 && len(p.Members) > 0 {
-			desired = append(desired, p)
-		}
-	}
-	if len(desired) == 0 {
-		return ApplyResult{}, errString("没有满足条件的推荐策略（需≥4 个新鲜候选且≥2 个来源）")
-	}
-	if len(desired) > 8 {
-		desired = desired[:8]
-	}
 
 	groupsRaw, err := m.client.getRaw(ctx, "/api/openbox/groups")
 	if err != nil {
@@ -109,6 +94,33 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 		if g, ok := item.(map[string]any); ok {
 			byID[fmt.Sprint(g["id"])] = g
 		}
+	}
+	existing := map[string]bool{}
+	for _, item := range groups {
+		if g, ok := item.(map[string]any); ok {
+			existing[fmt.Sprint(g["name"])] = true
+		}
+	}
+	// New pools need a solid cross-source base; an existing pool is refreshed
+	// with whatever is healthy so it never freezes at stale members.
+	var desired []Policy
+	for _, p := range policies {
+		if len(allow) > 0 && !allow[p.SourceGroup] {
+			continue
+		}
+		minHealthy, minProviders := 4, 2
+		if existing["Steward-"+p.Name] {
+			minHealthy, minProviders = 1, 1
+		}
+		if p.Enabled && p.HealthyMembers >= minHealthy && p.ProviderCount >= minProviders && len(p.Members) > 0 {
+			desired = append(desired, p)
+		}
+	}
+	if len(desired) == 0 {
+		return ApplyResult{}, errString("没有满足条件的推荐策略（新建需≥4 个新鲜候选且≥2 个来源；已有池需≥1）")
+	}
+	if len(desired) > 8 {
+		desired = desired[:8]
 	}
 	var names []string
 	for _, p := range desired {

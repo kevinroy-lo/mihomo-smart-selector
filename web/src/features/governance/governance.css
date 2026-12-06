@@ -351,6 +351,50 @@
   gap: 20px;
   outline-offset: 5px;
 }
+.gov-diagnostics,
+.gov-diag-panel {
+  display: grid;
+  gap: 20px;
+}
+.gov-segments {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--soft);
+}
+.gov-segment {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 6px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.gov-segment:hover {
+  color: var(--text);
+}
+.gov-segment[aria-selected='true'],
+.gov-segment[aria-selected='true']:hover {
+  color: var(--text);
+  background: var(--surface);
+  font-weight: 650;
+}
+.gov-diag-panel {
+  outline-offset: 5px;
+}
 .gov-coverage {
   display: grid;
   grid-template-columns: 1.05fr 1fr;
@@ -1100,6 +1144,10 @@
   }
   .gov-tab {
     padding-inline: 11px;
+  }
+  .gov-segment {
+    padding-inline: 4px;
+    font-size: 12px;
   }
   .governance :deep(.gov-source-grid),
   .governance :deep(.gov-policy-grid) {

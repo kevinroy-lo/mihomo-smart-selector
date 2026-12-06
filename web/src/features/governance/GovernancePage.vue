@@ -28,12 +28,16 @@ const {
 } = useGovernance()
 const tabs = [
   { id: 'sources', label: '订阅来源' },
-  { id: 'candidates', label: '候选明细' },
-  { id: 'policies', label: '策略设置' },
   { id: 'events', label: '事件' },
-  { id: 'budget', label: '预算' },
+  { id: 'diagnostics', label: '诊断' },
 ] as const
 const activeTab = ref<(typeof tabs)[number]['id']>('sources')
+const diagnosticsTabs = [
+  { id: 'candidates', label: '候选明细' },
+  { id: 'policies', label: '策略设置' },
+  { id: 'budget', label: '验证预算' },
+] as const
+const diagnosticsTab = ref<(typeof diagnosticsTabs)[number]['id']>('candidates')
 const candidateSource = ref('')
 const paused = computed(
   () => snapshot.value && (!snapshot.value.enabled || !snapshot.value.settings.enabled),
@@ -44,7 +48,8 @@ const freshConnection = computed(
 const queueWarning = computed(() => (snapshot.value ? queueNotice(snapshot.value.queue) : ''))
 function openCandidates(source = '') {
   candidateSource.value = source
-  activeTab.value = 'candidates'
+  activeTab.value = 'diagnostics'
+  diagnosticsTab.value = 'candidates'
 }
 function tabKey(event: KeyboardEvent, index: number) {
   let next: number | undefined
@@ -56,6 +61,18 @@ function tabKey(event: KeyboardEvent, index: number) {
   event.preventDefault()
   activeTab.value = tabs[next]!.id
   document.getElementById(`gov-tab-${activeTab.value}`)?.focus()
+}
+function diagnosticsKey(event: KeyboardEvent, index: number) {
+  let next: number | undefined
+  const total = diagnosticsTabs.length
+  if (event.key === 'ArrowRight') next = (index + 1) % total
+  if (event.key === 'ArrowLeft') next = (index - 1 + total) % total
+  if (event.key === 'Home') next = 0
+  if (event.key === 'End') next = total - 1
+  if (next === undefined) return
+  event.preventDefault()
+  diagnosticsTab.value = diagnosticsTabs[next]!.id
+  document.getElementById(`gov-diag-tab-${diagnosticsTab.value}`)?.focus()
 }
 </script>
 
@@ -277,34 +294,66 @@ function tabKey(event: KeyboardEvent, index: number) {
               :now="now"
               @candidates="openCandidates"
             />
-            <GovernanceCandidates
-              v-else-if="activeTab === 'candidates'"
-              :nodes="snapshot.nodes"
-              :subscriptions="snapshot.subscriptions"
-              :initial-source="candidateSource"
-              :now="now"
-              :busy="busy"
-              :can-probe="canProbe"
-              @probe="probe"
-            />
-            <GovernancePolicies
-              v-else-if="activeTab === 'policies'"
-              :data="snapshot"
-              :busy="busy"
-              :editable="writable"
-              :save="savePolicies"
-            />
             <GovernanceEvents
               v-else-if="activeTab === 'events'"
               :events="snapshot.events"
             />
-            <GovernanceBudget
+            <div
               v-else
-              :data="snapshot"
-              :busy="busy"
-              :editable="!readError && online"
-              :save="saveSettings"
-            />
+              class="gov-diagnostics"
+            >
+              <div
+                class="gov-segments"
+                role="tablist"
+                aria-label="诊断视图"
+              >
+                <button
+                  v-for="(view, index) in diagnosticsTabs"
+                  :id="`gov-diag-tab-${view.id}`"
+                  :key="view.id"
+                  class="gov-segment"
+                  role="tab"
+                  :aria-selected="diagnosticsTab === view.id"
+                  :aria-controls="`gov-diag-panel-${view.id}`"
+                  :tabindex="diagnosticsTab === view.id ? 0 : -1"
+                  @click="diagnosticsTab = view.id"
+                  @keydown="diagnosticsKey($event, index)"
+                  >{{ view.label }}</button
+                >
+              </div>
+              <div
+                :id="`gov-diag-panel-${diagnosticsTab}`"
+                class="gov-diag-panel"
+                role="tabpanel"
+                :aria-labelledby="`gov-diag-tab-${diagnosticsTab}`"
+                tabindex="0"
+              >
+                <GovernanceCandidates
+                  v-if="diagnosticsTab === 'candidates'"
+                  :nodes="snapshot.nodes"
+                  :subscriptions="snapshot.subscriptions"
+                  :initial-source="candidateSource"
+                  :now="now"
+                  :busy="busy"
+                  :can-probe="canProbe"
+                  @probe="probe"
+                />
+                <GovernancePolicies
+                  v-else-if="diagnosticsTab === 'policies'"
+                  :data="snapshot"
+                  :busy="busy"
+                  :editable="writable"
+                  :save="savePolicies"
+                />
+                <GovernanceBudget
+                  v-else
+                  :data="snapshot"
+                  :busy="busy"
+                  :editable="!readError && online"
+                  :save="saveSettings"
+                />
+              </div>
+            </div>
           </div>
         </div>
       </details>

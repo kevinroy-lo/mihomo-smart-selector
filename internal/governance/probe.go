@@ -115,10 +115,15 @@ func (m *Manager) pickLocked(now time.Time) (string, bool) {
 	}
 	var all []cand
 	for id, rec := range m.state.Nodes {
-		if rec.Status == "removed" || !m.probables[id] {
+		if rec.Status == "removed" || rec.Manual || !m.probables[id] {
 			continue
 		}
 		if rec.NextProbe != nil && now.Before(*rec.NextProbe) {
+			continue
+		}
+		// A node that keeps failing would otherwise consume budget forever:
+		// after 8 consecutive failures, park it for six hours.
+		if rec.Consecutive >= 8 && rec.LastProbe != nil && now.Sub(*rec.LastProbe) < 6*time.Hour {
 			continue
 		}
 		switch rec.Status {

@@ -14,7 +14,7 @@ type Settings struct {
 }
 
 func DefaultSettings() Settings {
-	return Settings{Enabled: true, DiscoverySeconds: 60, RequestsPerMinute: 12, MaxInflight: 1, CandidateLimit: 6, ProbeTimeoutMS: 5000}
+	return Settings{Enabled: true, DiscoverySeconds: 60, RequestsPerMinute: 24, MaxInflight: 2, CandidateLimit: 6, ProbeTimeoutMS: 5000}
 }
 
 func (s Settings) normalized() (Settings, bool) {
@@ -24,11 +24,11 @@ func (s Settings) normalized() (Settings, bool) {
 		changed = true
 	}
 	if s.RequestsPerMinute == 0 {
-		s.RequestsPerMinute = 12
+		s.RequestsPerMinute = 24
 		changed = true
 	}
 	if s.MaxInflight == 0 {
-		s.MaxInflight = 1
+		s.MaxInflight = 2
 		changed = true
 	}
 	if s.CandidateLimit == 0 {
@@ -65,6 +65,7 @@ type NodeRecord struct {
 	RemovedAt       *time.Time `json:"-"`
 	Source          string     `json:"source,omitempty"`
 	LastReason      string     `json:"last_reason,omitempty"`
+	Manual          bool       `json:"manual,omitempty"`
 	SubscriptionIdx int        `json:"-"`
 }
 
@@ -136,6 +137,7 @@ type Summary struct {
 	Unknown       int `json:"unknown"`
 	Cooling       int `json:"cooling"`
 	Removed       int `json:"removed"`
+	Manual        int `json:"manual"`
 	Policies      int `json:"policies"`
 }
 

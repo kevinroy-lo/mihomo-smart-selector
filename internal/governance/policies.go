@@ -50,7 +50,7 @@ func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
 		}
 		var candidates []*NodeRecord
 		for _, rec := range m.state.Nodes {
-			if rec.Status == "removed" {
+			if rec.Status == "removed" || rec.Manual {
 				continue
 			}
 			if sub := m.state.Subscriptions[rec.SubscriptionID]; sub != nil && sub.Enabled != nil && !*sub.Enabled {
@@ -114,7 +114,7 @@ func (m *Manager) relevantNodesLocked(groups []panelGroup) map[string]bool {
 			members[name] = true
 		}
 		for id, rec := range m.state.Nodes {
-			if rec.Status == "removed" {
+			if rec.Status == "removed" || rec.Manual {
 				continue
 			}
 			if len(members) > 0 {
