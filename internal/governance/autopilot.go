@@ -23,6 +23,12 @@ func (m *Manager) autoApplyNeededLocked() (bool, string) {
 		return false, ""
 	}
 	pools := 0
+	byName := make(map[string]*NodeRecord, len(m.state.Nodes))
+	for _, rec := range m.state.Nodes {
+		if rec != nil {
+			byName[rec.Name] = rec
+		}
+	}
 	for _, g := range m.groups {
 		if !strings.HasPrefix(g.Name, "Steward-") {
 			continue
@@ -30,7 +36,7 @@ func (m *Manager) autoApplyNeededLocked() (bool, string) {
 		pools++
 		healthy, dangling := 0, 0
 		for _, member := range g.Members {
-			rec, ok := m.state.Nodes[member]
+			rec, ok := byName[member]
 			if !ok || rec.RemovedAt != nil {
 				dangling++
 				continue
@@ -83,10 +89,11 @@ func (m *Manager) autopilot(ctx context.Context) {
 	res, err := m.Apply(ctx, ApplyRequest{Confirm: true, Bindings: bindings})
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.nextAutoApply = now.Add(15 * time.Minute)
 	if err != nil {
-		m.appendEventLocked(now, "autopilot", "warn", "自动补池失败："+reason+"；"+err.Error(), "", "")
+		m.nextAutoApply = now.Add(60 * time.Minute)
+		m.appendEventLocked(now, "autopilot", "warn", "自动补池失败（60 分钟后再试）："+reason+"；"+err.Error(), "", "")
 		return
 	}
+	m.nextAutoApply = now.Add(15 * time.Minute)
 	m.appendEventLocked(now, "autopilot", "info", fmt.Sprintf("自动补池：%s（%d 组，备份 %s）", reason, len(res.Groups), res.Backup), "", "")
 }

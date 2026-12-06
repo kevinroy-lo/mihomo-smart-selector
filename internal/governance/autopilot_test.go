@@ -18,9 +18,9 @@ func autopilotManager(nodes map[string]*NodeRecord, groups []panelGroup) *Manage
 
 func TestAutopilotNeededWhenPoolStarves(t *testing.T) {
 	nodes := map[string]*NodeRecord{
-		"A | 美国-01": {Name: "A | 美国-01", Status: "healthy"},
-		"A | 美国-02": {Name: "A | 美国-02", Status: "cooling"},
-		"A | 美国-03": {Name: "A | 美国-03", Status: "cooling"},
+		"id-1": {ID: "id-1", Name: "A | 美国-01", Status: "healthy"},
+		"id-2": {ID: "id-2", Name: "A | 美国-02", Status: "cooling"},
+		"id-3": {ID: "id-3", Name: "A | 美国-03", Status: "cooling"},
 	}
 	m := autopilotManager(nodes, []panelGroup{{
 		Name: "Steward-美国-自动", Members: []string{"A | 美国-01", "A | 美国-02", "A | 美国-03"},
@@ -33,8 +33,8 @@ func TestAutopilotNeededWhenPoolStarves(t *testing.T) {
 
 func TestAutopilotNeededWhenMemberVanished(t *testing.T) {
 	nodes := map[string]*NodeRecord{
-		"A | 美国-01": {Name: "A | 美国-01", Status: "healthy"},
-		"A | 美国-02": {Name: "A | 美国-02", Status: "healthy"},
+		"id-1": {ID: "id-1", Name: "A | 美国-01", Status: "healthy"},
+		"id-2": {ID: "id-2", Name: "A | 美国-02", Status: "healthy"},
 	}
 	m := autopilotManager(nodes, []panelGroup{{
 		Name: "Steward-美国-自动", Members: []string{"A | 美国-01", "A | 美国-02", "A | 美国-09"},
@@ -47,9 +47,9 @@ func TestAutopilotNeededWhenMemberVanished(t *testing.T) {
 
 func TestAutopilotIdleWhenPoolsHealthy(t *testing.T) {
 	nodes := map[string]*NodeRecord{
-		"A | 美国-01": {Name: "A | 美国-01", Status: "healthy"},
-		"A | 美国-02": {Name: "A | 美国-02", Status: "healthy"},
-		"A | 美国-03": {Name: "A | 美国-03", Status: "healthy"},
+		"id-1": {ID: "id-1", Name: "A | 美国-01", Status: "healthy"},
+		"id-2": {ID: "id-2", Name: "A | 美国-02", Status: "healthy"},
+		"id-3": {ID: "id-3", Name: "A | 美国-03", Status: "healthy"},
 	}
 	m := autopilotManager(nodes, []panelGroup{{
 		Name: "Steward-美国-自动", Members: []string{"A | 美国-01", "A | 美国-02", "A | 美国-03"},
