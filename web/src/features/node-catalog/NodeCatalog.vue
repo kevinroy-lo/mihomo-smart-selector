@@ -19,6 +19,7 @@ import {
 } from './nodeCatalog'
 import NodeDetails from './NodeDetails.vue'
 import TableSearch from '../../shared/components/TableSearch.vue'
+import '../../shared/ui-surfaces.css'
 
 const { state } = defineProps<{ state: NodeCatalogPageState }>()
 const { nodes, regionLabel, catalog } = state

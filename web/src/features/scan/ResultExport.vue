@@ -281,7 +281,7 @@ function download() {
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   overflow-y: auto;
 }
 .result-export-dialog::backdrop {
@@ -299,7 +299,8 @@ function download() {
   justify-content: space-between;
 }
 .export-heading h2 {
-  font-size: 18px;
+  font-size: 15px;
+  font-weight: 600;
   margin: 0;
 }
 .close-export {

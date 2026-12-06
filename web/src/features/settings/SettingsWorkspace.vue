@@ -7,6 +7,7 @@ import AsyncPanel from '../../shared/components/AsyncPanel.vue'
 import ProjectVersion from '../../shared/components/ProjectVersion.vue'
 import type { Group, ProbeProfileSummary } from '../../shared/types/models'
 import AppearanceSettings from './AppearanceSettings.vue'
+import '../../shared/ui-surfaces.css'
 import type { AppearanceMode, Palette as AppearancePalette, ResolvedTheme } from './appearance'
 
 const palette = defineModel<AppearancePalette>('palette', { required: true })

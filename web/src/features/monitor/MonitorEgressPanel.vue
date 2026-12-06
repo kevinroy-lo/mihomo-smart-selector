@@ -155,6 +155,7 @@ const otherCount = computed(
 .egress-panel .monitor-heading h3 {
   margin: 0;
   font-size: 15px;
+  font-weight: 600;
 }
 .egress-panel .monitor-heading p {
   margin: 8px 0 0;

@@ -75,8 +75,8 @@ const evidence = computed(() => healthEvidence(props.metrics, props.window))
 .monitor-evidence .provisional {
   color: var(--warning);
   background: var(--warning-bg);
-  padding: 3px 6px;
-  border-radius: 4px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
 }
 .compact strong {
   font-size: 16px;

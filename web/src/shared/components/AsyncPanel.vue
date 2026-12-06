@@ -76,11 +76,12 @@ onBeforeUnmount(() => {
   padding: 24px;
   margin-bottom: 20px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 .page-load-state h2 {
-  font-size: 18px;
+  font-size: 15px;
+  font-weight: 600;
 }
 .page-load-state p {
   color: var(--muted);

@@ -25,7 +25,16 @@ function lifecycle(source: GovernanceSubscription) {
   const at = timestamp(source.last_seen)
   if (at === null) return { label: '等待发现', status: 'unknown' }
 
-  return { label: '已发现', status: 'observe' }
+  return { label: '已发现', status: 'neutral' }
+}
+function healthRatio(source: GovernanceSubscription) {
+  if (!source.node_count) return 0
+  return Math.max(0, Math.min(100, Math.round((source.healthy / source.node_count) * 100)))
+}
+function healthTone(source: GovernanceSubscription) {
+  if (!source.node_count) return 'none'
+  const ratio = healthRatio(source)
+  return ratio >= 70 ? 'good' : ratio >= 35 ? 'warning' : 'bad'
 }
 </script>
 
@@ -33,8 +42,8 @@ function lifecycle(source: GovernanceSubscription) {
   <section aria-labelledby="sources-title">
     <div class="gov-section-heading gov-section-outside"
       ><div
-        ><h2 id="sources-title">订阅来源</h2
-        ><p>持续发现来源变化，跟踪新增、健康、冷却与消失记录。</p></div
+        ><h2 id="sources-title">{{ subscriptions.length }} 个来源</h2
+        ><p>健康、待验证与冷却状态实时汇总；已停用来源保留记录。</p></div
       ><label class="gov-source-search"
         ><span class="sr-only">搜索订阅来源</span
         ><Search
@@ -77,10 +86,22 @@ function lifecycle(source: GovernanceSubscription) {
             lifecycle(source).label
           }}</span></div
         >
-        <div class="gov-source-coverage"
-          ><strong>{{ count(source.node_count) }}</strong
-          ><span>个来源节点</span></div
+        <div class="gov-source-metrics"
+          ><b>{{ count(source.node_count) }}</b
+          ><span>个来源节点</span
+          ><span
+            class="gov-health-ratio"
+            :class="healthTone(source)"
+            >健康率 <b>{{ healthRatio(source) }}%</b></span
+          ></div
         >
+        <div
+          class="gov-health-bar"
+          :class="healthTone(source)"
+          aria-hidden="true"
+        >
+          <span :style="{ width: `${healthRatio(source)}%` }"></span>
+        </div>
         <dl class="gov-source-stats"
           ><div
             ><dt>健康</dt><dd>{{ count(source.healthy) }}</dd></div

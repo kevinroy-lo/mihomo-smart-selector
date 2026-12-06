@@ -1,0 +1,237 @@
+/*
+ * Node Steward · 页面表层统一层（UI_DESIGN_SPEC）
+ *
+ * 只做视觉归一：把共享样式表（styles/style.css）里遗留的 14px/8px 卡片、
+ * 4px 标签、44px 控件统一到设计规范——
+ *   卡片 白底 + 1px --line + 18px 圆角 + 20–24px 内边距
+ *   控件 40px 高 + 10px 圆角
+ *   表格 表头 12px/500 --muted，行高 44px
+ *   状态标签 胶囊
+ *
+ * 规则全部以页面根类名限定，只在对应页面生效；组件内部结构样式仍留在
+ * 各自的 scoped style 里，这里不复制布局。
+ */
+
+/* ---------- 标签：胶囊化（scan 使用共享样式表的标签类） ---------- */
+.scan-workbench .state,
+.scan-workbench .current-tag,
+.scan-workbench .candidate-tag,
+.monitor-hub .current-tag {
+  border-radius: var(--radius-pill);
+  padding: 3px 9px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.scan-workbench .fixture-label,
+.monitor-hub .fixture-label,
+.connectivity-page .fixture-label,
+.catalog .fixture-label,
+.history-page .fixture-label,
+.settings-workspace .fixture-label {
+  border-radius: var(--radius-pill);
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--soft);
+}
+
+/* ---------- 扫描工作台 ---------- */
+.scan-workbench .scan-config,
+.scan-workbench .result-workspace {
+  border-radius: var(--radius-lg);
+}
+
+.scan-workbench .result-workspace {
+  overflow: hidden;
+}
+
+.scan-workbench .panel {
+  padding: 20px 24px 24px;
+}
+
+.scan-workbench .panel h2,
+.scan-workbench .head h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.scan-workbench .head p,
+.scan-workbench .panel > p {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.scan-workbench .notice,
+.scan-workbench .preflight,
+.scan-workbench .service-binding.invalid-binding {
+  border-radius: var(--radius-sm);
+}
+
+.scan-workbench .notice {
+  margin-bottom: 20px;
+}
+
+.scan-workbench .config-summary {
+  min-height: 52px;
+}
+
+.scan-workbench .profile-card {
+  padding: 20px 0;
+}
+
+/* 排名表：行高按内容自适应，保持 44px 最小行，表头 12px/500 */
+.scan-workbench .ranking th {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.scan-workbench .ranking tbody tr {
+  height: auto;
+}
+
+.scan-workbench .ranking td {
+  padding-block: 14px;
+  vertical-align: middle;
+}
+
+.scan-workbench .ranking-empty h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.scan-workbench .ranking-empty p {
+  font-size: 13px;
+}
+
+/* ---------- 设置 ---------- */
+.settings-workspace .panel,
+.settings-workspace .runtime-settings .panel,
+.settings-workspace .settings .panel {
+  border-radius: var(--radius-lg);
+  padding: 24px;
+}
+
+.settings-workspace .panel h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.settings-workspace .panel > p,
+.settings-workspace .settings p {
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.settings-workspace .settings-inputs input,
+.settings-workspace .settings-inputs select {
+  min-height: 40px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border-color: var(--control-border);
+}
+
+.settings-workspace .settings-inputs label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.settings-workspace .settings-inputs input:focus-visible,
+.settings-workspace .settings-inputs select:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.settings-workspace .notice {
+  border-radius: var(--radius-sm);
+}
+
+/* ---------- 移动端：控件保持 44px 触控高度 ---------- */
+@media (max-width: 760px) {
+  .settings-workspace .settings-inputs input,
+  .settings-workspace .settings-inputs select {
+    min-height: 44px;
+  }
+}
+
+/* ---------- 控件高度：桌面 40px，移动端保留 44px 触控面 ---------- */
+@media (min-width: 761px) {
+  #workspace
+    :is(
+      .scan-workbench,
+      .monitor-hub,
+      .connectivity-page,
+      .catalog,
+      .history-page,
+      .settings-workspace
+    )
+    button,
+  #workspace
+    :is(
+      .scan-workbench,
+      .monitor-hub,
+      .connectivity-page,
+      .catalog,
+      .history-page,
+      .settings-workspace
+    )
+    select,
+  #workspace
+    :is(
+      .scan-workbench,
+      .monitor-hub,
+      .connectivity-page,
+      .catalog,
+      .history-page,
+      .settings-workspace
+    )
+    input:not([type='checkbox']):not([type='radio']) {
+    min-height: 40px;
+  }
+}
+
+/* ---------- 表格：表头 12px/500 muted，行高不低于 44px ---------- */
+#workspace
+  :is(
+    .scan-workbench,
+    .monitor-hub,
+    .connectivity-page,
+    .catalog,
+    .history-page,
+    .settings-workspace
+  )
+  th {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+#workspace
+  :is(
+    .scan-workbench,
+    .monitor-hub,
+    .connectivity-page,
+    .catalog,
+    .history-page,
+    .settings-workspace
+  )
+  table
+  td {
+  font-variant-numeric: tabular-nums;
+}
+
+#workspace
+  :is(
+    .scan-workbench,
+    .monitor-hub,
+    .connectivity-page,
+    .catalog,
+    .history-page,
+    .settings-workspace
+  )
+  tbody
+  tr {
+  height: 44px;
+}

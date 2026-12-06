@@ -99,12 +99,13 @@ const parent = computed(() => props.navigation?.path[0] || '')
 .scan-compatibility {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 20px;
+  border-radius: var(--radius-lg);
+  padding: 24px;
   margin: 20px 0;
 }
 .scan-compatibility h2 {
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 600;
   margin: 0 0 10px;
 }
 .scan-compatibility p {

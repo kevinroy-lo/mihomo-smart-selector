@@ -111,6 +111,8 @@ const navigation = [
     icon: Settings,
   },
 ] as const
+const primaryNav = navigation.filter((item) => ['governance', 'monitor', 'nodes'].includes(item.id))
+const advancedNav = navigation.filter((item) => !['governance', 'monitor', 'nodes'].includes(item.id))
 const currentPage = computed(
   () => navigation.find((item) => item.id === page.value) || navigation[0],
 )
@@ -161,15 +163,17 @@ const currentPage = computed(
       >
       <nav :aria-label="t('主导航')">
         <button
-          :class="{ active: page === navigation[0].id }"
-          :aria-label="t(navigation[0].label)"
-          :aria-current="page === navigation[0].id ? 'page' : undefined"
-          @click="page = navigation[0].id"
+          v-for="item in primaryNav"
+          :key="item.id"
+          :class="{ active: page === item.id }"
+          :aria-label="t(item.label)"
+          :aria-current="page === item.id ? 'page' : undefined"
+          @click="page = item.id"
           ><component
-            :is="navigation[0].icon"
+            :is="item.icon"
             aria-hidden="true"
-          /><span class="nav-full">{{ t(navigation[0].label) }}</span
-          ><span class="nav-short">{{ t(navigation[0].shortLabel) }}</span></button
+          /><span class="nav-full">{{ t(item.label) }}</span
+          ><span class="nav-short">{{ t(item.shortLabel) }}</span></button
         >
         <details
           class="advanced-navigation"
@@ -178,7 +182,7 @@ const currentPage = computed(
           <summary>高级工具</summary>
           <div class="advanced-navigation-items">
             <button
-              v-for="item in navigation.slice(1)"
+              v-for="item in advancedNav"
               :key="item.id"
               :class="{ active: page === item.id }"
               :aria-label="t(item.label)"
@@ -384,55 +388,88 @@ const currentPage = computed(
 </template>
 
 <style scoped>
+.advanced-navigation {
+  display: grid;
+  gap: 2px;
+  margin-top: 8px;
+}
 .advanced-navigation > summary {
-  min-height: 44px;
   display: flex;
   align-items: center;
-  padding: 10px 12px;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  list-style: none;
   cursor: pointer;
-  font-size: 13px;
+  user-select: none;
+}
+.advanced-navigation > summary::-webkit-details-marker {
+  display: none;
+}
+.advanced-navigation > summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-right: 1.4px solid currentColor;
+  border-bottom: 1.4px solid currentColor;
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 160ms;
+}
+.advanced-navigation[open] > summary::after {
+  transform: rotate(225deg) translateY(-2px);
+}
+.advanced-navigation > summary:hover {
+  color: var(--text);
+  background: var(--surface-muted);
 }
 .advanced-navigation-items {
   display: grid;
-  gap: 4px;
-  padding-left: 8px;
+  gap: 2px;
 }
 .advanced-navigation-items button {
-  min-height: 42px;
-}
-.brand {
-  font-size: 18px;
-  gap: 9px;
-}
-.shell > aside > nav button,
-.header-actions button {
-  min-height: 44px;
+  min-height: 38px;
 }
 @media (max-width: 760px) {
   .shell > aside > nav {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
+    gap: 4px;
   }
-  .shell > aside > nav button {
-    min-width: 0;
-    padding-inline: 3px;
+  .shell > aside > nav > button {
+    min-height: 48px;
+  }
+  .advanced-navigation {
+    margin-top: 0;
+  }
+  .advanced-navigation > summary {
+    justify-content: center;
+    gap: 6px;
+    min-height: 48px;
+    padding: 0;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    font-size: 12px;
+    letter-spacing: 0;
+  }
+  .advanced-navigation > summary::after {
+    margin-left: 0;
   }
   .advanced-navigation[open] {
     grid-column: 1 / -1;
   }
   .advanced-navigation-items {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    padding-left: 0;
-  }
-}
-@media (max-width: 600px) {
-  .brand {
-    font-size: 17px;
-  }
-  .shell > aside > nav button {
     gap: 4px;
-    font-size: 11px;
+    padding-top: 4px;
+  }
+  .advanced-navigation-items button {
+    min-height: 44px;
   }
 }
 </style>

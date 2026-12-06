@@ -200,8 +200,8 @@ defineEmits<{
   color: var(--muted);
 }
 .group-count {
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
   background: var(--surface-muted);
   color: var(--muted);
   font-size: 12px;
@@ -226,8 +226,8 @@ defineEmits<{
 }
 .group-title {
   margin: 0;
-  font-size: 17px;
-  font-weight: 650;
+  font-size: 15px;
+  font-weight: 600;
   line-height: 1.4;
 }
 .group-statistics {

@@ -209,11 +209,12 @@ const emit = defineEmits<{ open: [row: MonitorRow]; retest: [id: string] }>()
 .monitor-table th {
   background: var(--surface-muted);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
+  color: var(--muted);
 }
 .monitor-table th,
 .monitor-table td {
-  padding: 14px 10px;
+  padding: 12px 10px;
   white-space: normal;
   overflow-wrap: anywhere;
   vertical-align: top;
@@ -276,8 +277,8 @@ const emit = defineEmits<{ open: [row: MonitorRow]; retest: [id: string] }>()
 .monitor-badge {
   display: inline-block;
   align-self: start;
-  padding: 4px 8px;
-  border-radius: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
   background: var(--surface-muted);
   color: var(--muted);
   font-size: 12px;

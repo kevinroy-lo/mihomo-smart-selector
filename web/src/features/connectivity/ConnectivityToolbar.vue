@@ -128,9 +128,9 @@ const testLabel = computed(() =>
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 7px 12px;
+  padding: 8px 14px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface-muted);
 }
 .connectivity-actions,

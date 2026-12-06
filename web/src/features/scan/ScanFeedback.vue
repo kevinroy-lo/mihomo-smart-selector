@@ -270,7 +270,8 @@ function duration(seconds?: number) {
 }
 .scan-feedback.idle .feedback-title {
   color: var(--text);
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 600;
 }
 .scan-state {
   display: flex;

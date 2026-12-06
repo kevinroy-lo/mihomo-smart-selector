@@ -557,17 +557,18 @@ onBeforeUnmount(() => {
 .event-filters input,
 .event-filters select {
   max-width: 100%;
-  padding: 9px;
+  min-height: 40px;
+  padding: 9px 11px;
   color: var(--text);
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
 }
 .selected-event {
-  background: var(--soft);
+  background: var(--surface-muted);
   border: 1px solid var(--line);
   padding: 16px;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   margin: 14px 0;
   overflow-wrap: anywhere;
 }
@@ -579,12 +580,13 @@ onBeforeUnmount(() => {
 .diagnostic-panel {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   padding: var(--monitor-panel-padding, var(--space-5));
   min-width: 0;
 }
 h3 {
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 600;
   margin: 0 0 15px;
 }
 h4 {
@@ -676,11 +678,11 @@ label {
 }
 input[type='number'],
 input[type='datetime-local'] {
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   background: var(--surface);
   color: var(--text);
-  padding: 9px;
-  border-radius: 6px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
   min-width: 0;
   width: 100%;
 }

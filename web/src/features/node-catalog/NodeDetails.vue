@@ -97,7 +97,8 @@ async function copy(value: string, label: string) {
   gap: 12px;
 }
 .detail-heading h2 {
-  font-size: 18px;
+  font-size: 15px;
+  font-weight: 600;
   margin: 0;
 }
 .detail-heading button {
@@ -108,7 +109,8 @@ async function copy(value: string, label: string) {
   min-height: 44px;
 }
 h3 {
-  font-size: 20px;
+  font-size: 16px;
+  font-weight: 600;
   line-height: 1.5;
   margin: 20px 0 12px;
   overflow-wrap: anywhere;

@@ -446,21 +446,31 @@ const {
 .monitor-tabs {
   display: flex;
   gap: 4px;
-  padding: 4px;
-  background: var(--surface-muted);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-}
-.monitor-tabs button[aria-selected='true'] {
-  color: var(--nav-text);
-  background: var(--selection-bg);
-  border-color: var(--line);
-  font-weight: 600;
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
 }
 .monitor-tabs button {
+  flex-shrink: 0;
   min-height: 44px;
-  border-color: transparent;
+  padding: 10px 14px;
+  color: var(--muted);
   background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  font-size: 13px;
+}
+.monitor-tabs button:hover:not([aria-selected='true']) {
+  color: var(--text);
+  background: var(--soft);
+}
+.monitor-tabs button[aria-selected='true'] {
+  color: var(--accent);
+  background: transparent;
+  border-bottom-color: var(--accent);
+  font-weight: 600;
 }
 
 .monitor-window {
@@ -517,13 +527,17 @@ const {
 }
 .monitor-page h2,
 .monitor-page h3 {
+  font-size: 15px;
+  font-weight: 600;
   margin: 0 0 9px;
 }
 .monitor-page h2 {
-  font-size: 20px;
+  font-size: 15px;
+  font-weight: 600;
 }
 .monitor-page h3 {
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 600;
 }
 .monitor-page p {
   color: var(--muted);
@@ -564,7 +578,7 @@ const {
 }
 .monitor-panel {
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface);
   padding: var(--monitor-panel-padding);
   min-width: 0;
@@ -590,8 +604,8 @@ const {
 }
 .monitor-badge {
   display: inline-block;
-  border-radius: 5px;
-  padding: 4px 7px;
+  border-radius: var(--radius-pill);
+  padding: 3px 9px;
   font-size: 12px;
   white-space: nowrap;
   background: var(--soft);

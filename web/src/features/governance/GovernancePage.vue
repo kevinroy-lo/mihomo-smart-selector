@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { CheckCircle2, LoaderCircle, Pause, Play, RefreshCw, WifiOff } from '@lucide/vue'
+import { CheckCircle2, Inbox, LoaderCircle, Pause, Play, RefreshCw, WifiOff } from '@lucide/vue'
 import GovernanceBudget from './GovernanceBudget.vue'
 import GovernanceCandidates from './GovernanceCandidates.vue'
 import GovernanceEvents from './GovernanceEvents.vue'
@@ -46,6 +46,9 @@ const freshConnection = computed(
   () => snapshot.value?.connected && !readError.value && online.value,
 )
 const queueWarning = computed(() => (snapshot.value ? queueNotice(snapshot.value.queue) : ''))
+const queueActive = computed(
+  () => !!snapshot.value && snapshot.value.queue.pending + snapshot.value.queue.deferred > 0,
+)
 function openCandidates(source = '') {
   candidateSource.value = source
   activeTab.value = 'diagnostics'
@@ -85,71 +88,72 @@ function diagnosticsKey(event: KeyboardEvent, index: number) {
       class="gov-status-bar"
       aria-label="连接与治理状态"
     >
-      <div
-        class="gov-connection"
-        :class="{ 'is-connected': freshConnection }"
-      >
-        <span
-          class="gov-connection-dot"
-          aria-hidden="true"
-        ></span>
-        <strong>{{
-          !snapshot
-            ? '等待读取'
-            : readError || !online
-              ? '连接待确认'
-              : snapshot.connected
-                ? 'Controller 已连接'
-                : 'Controller 未连接'
-        }}</strong>
-        <span
-          v-if="snapshot"
-          class="gov-badge"
-          :class="paused ? 'cooling' : 'observe'"
+      <div class="gov-status-main">
+        <div
+          class="gov-connection"
+          :class="{ 'is-connected': freshConnection }"
         >
-          {{ readError || !online ? '治理状态待确认' : paused ? '治理已暂停' : '治理已启用' }}
-        </span>
+          <span
+            class="gov-connection-dot"
+            aria-hidden="true"
+          ></span>
+          <strong>{{
+            !snapshot
+              ? '等待读取'
+              : readError || !online
+                ? '连接待确认'
+                : snapshot.connected
+                  ? 'Controller 已连接'
+                  : 'Controller 未连接'
+          }}</strong>
+          <span
+            v-if="snapshot"
+            class="gov-badge"
+            :class="paused ? 'cooling' : 'healthy'"
+          >
+            {{ readError || !online ? '治理状态待确认' : paused ? '治理已暂停' : '治理已启用' }}
+          </span>
+        </div>
+        <div class="gov-data-time"
+          >数据时间
+          <time :datetime="snapshot?.updated_at || undefined">{{
+            formatTime(snapshot?.updated_at, '未上报')
+          }}</time></div
+        >
       </div>
-      <div class="gov-data-time"
-        >数据时间
-        <time :datetime="snapshot?.updated_at || undefined">{{
-          formatTime(snapshot?.updated_at, '未上报')
-        }}</time></div
+      <div
+        class="gov-command-actions"
+        aria-label="常用操作"
       >
+        <button
+          class="gov-button"
+          :disabled="loading || !!busy"
+          @click="refresh()"
+        >
+          <RefreshCw
+            :size="16"
+            :class="{ 'gov-spinning': loading }"
+            aria-hidden="true"
+          />刷新
+        </button>
+        <button
+          class="gov-button"
+          :disabled="!snapshot || !!busy || !!readError || !online"
+          @click="saveSettings({ enabled: !!paused })"
+        >
+          <Play
+            v-if="paused"
+            :size="16"
+            aria-hidden="true"
+          /><Pause
+            v-else
+            :size="16"
+            aria-hidden="true"
+          />
+          {{ busy === 'settings' ? '核对中…' : paused ? '恢复治理' : '暂停治理' }}
+        </button>
+      </div>
     </section>
-
-    <div
-      class="gov-command-actions"
-      aria-label="常用操作"
-    >
-      <button
-        class="gov-button"
-        :disabled="loading || !!busy"
-        @click="refresh()"
-      >
-        <RefreshCw
-          :size="16"
-          :class="{ 'gov-spinning': loading }"
-          aria-hidden="true"
-        />刷新
-      </button>
-      <button
-        class="gov-button"
-        :disabled="!snapshot || !!busy || !!readError || !online"
-        @click="saveSettings({ enabled: !!paused })"
-      >
-        <Play
-          v-if="paused"
-          :size="16"
-          aria-hidden="true"
-        /><Pause
-          v-else
-          :size="16"
-          aria-hidden="true"
-        />
-        {{ busy === 'settings' ? '核对中…' : paused ? '恢复治理' : '暂停治理' }}
-      </button>
-    </div>
 
     <div
       v-if="readError"
@@ -200,12 +204,24 @@ function diagnosticsKey(event: KeyboardEvent, index: number) {
     >
       <LoaderCircle
         v-if="loading"
-        :size="30"
+        :size="22"
         class="gov-spinning"
         aria-hidden="true"
       />
+      <Inbox
+        v-else
+        :size="22"
+        aria-hidden="true"
+      />
       <h2>{{ loading ? '正在读取' : '暂无治理数据' }}</h2>
-      <p>读取成功后显示统计。</p>
+      <p>{{ loading ? '正在向服务读取治理快照。' : '读取成功后显示来源、候选与验证预算。' }}</p>
+      <button
+        class="gov-button gov-primary"
+        :disabled="loading"
+        @click="refresh()"
+      >
+        重新读取
+      </button>
     </div>
     <template v-else>
       <section
@@ -214,7 +230,7 @@ function diagnosticsKey(event: KeyboardEvent, index: number) {
       >
         <article class="gov-panel"
           ><h2>健康节点</h2
-          ><strong class="gov-summary-number">{{ count(snapshot.summary.healthy) }}</strong
+          ><strong class="gov-summary-number good">{{ count(snapshot.summary.healthy) }}</strong
           ><p class="gov-muted">待验证 {{ count(snapshot.summary.unknown) }}</p></article
         >
         <article class="gov-panel"
@@ -224,7 +240,10 @@ function diagnosticsKey(event: KeyboardEvent, index: number) {
         >
         <article class="gov-panel"
           ><h2>治理排队</h2
-          ><strong class="gov-summary-number">{{ count(snapshot.queue.pending) }}</strong
+          ><strong
+            class="gov-summary-number"
+            :class="{ warning: queueActive }"
+            >{{ count(snapshot.queue.pending) }}</strong
           ><p class="gov-muted"
             >验证中 {{ count(snapshot.queue.running) }} · 延后
             {{ count(snapshot.queue.deferred) }}</p
@@ -232,11 +251,14 @@ function diagnosticsKey(event: KeyboardEvent, index: number) {
         >
         <article class="gov-panel"
           ><h2>Open-Box 后台</h2
-          ><strong class="gov-summary-number">{{
-            snapshot.queue.openbox_background == null
-              ? '未上报'
-              : count(snapshot.queue.openbox_background)
-          }}</strong
+          ><strong
+            class="gov-summary-number"
+            :class="{ 'is-text': snapshot.queue.openbox_background == null }"
+            >{{
+              snapshot.queue.openbox_background == null
+                ? '未上报'
+                : count(snapshot.queue.openbox_background)
+            }}</strong
           ><p class="gov-muted">独立任务，不受治理预算控制</p></article
         >
       </section>
@@ -246,9 +268,7 @@ function diagnosticsKey(event: KeyboardEvent, index: number) {
         role="status"
         >{{ queueWarning }}</div
       >
-      <details class="gov-advanced">
-        <summary>高级管理</summary>
-        <div class="gov-advanced-content">
+      <section class="gov-workbench">
           <div class="gov-between">
             <p class="gov-muted">仅管理候选与推荐，不代表生产选路已联动。</p>
             <button
@@ -355,8 +375,7 @@ function diagnosticsKey(event: KeyboardEvent, index: number) {
               </div>
             </div>
           </div>
-        </div>
-      </details>
+      </section>
     </template>
   </div>
 </template>

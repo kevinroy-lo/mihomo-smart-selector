@@ -57,11 +57,12 @@ label {
   gap: 6px;
 }
 select {
+  min-height: 40px;
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
-  padding: 8px;
+  padding: 8px 10px;
 }
 .list-pagination button {
   min-height: 40px;

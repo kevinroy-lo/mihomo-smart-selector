@@ -138,9 +138,9 @@ function confirm() {
 }
 .restart-confirm {
   margin-top: 14px;
-  padding: 14px;
+  padding: 16px;
   background: var(--surface-muted);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .restart-confirm p {
   margin: 0 0 12px;

@@ -339,13 +339,14 @@ const {
 <style scoped>
 .monitor-config {
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface);
   padding: var(--monitor-panel-padding, var(--space-5));
   min-width: 0;
 }
 h3 {
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 600;
   margin: 0 0 9px;
 }
 p {

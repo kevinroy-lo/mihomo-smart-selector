@@ -10,6 +10,7 @@ import MonitorTaskList from './MonitorTaskList.vue'
 import MonitorSharedCapacity from './MonitorSharedCapacity.vue'
 import MonitorTaskView from './MonitorTaskView.vue'
 import MonitorPlanEditor from './MonitorPlanEditor.vue'
+import '../../shared/ui-surfaces.css'
 
 const props = defineProps<{
   groups: Group[]

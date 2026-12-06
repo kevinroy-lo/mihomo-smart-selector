@@ -583,9 +583,9 @@ onBeforeUnmount(() => {
 .event-focus {
   display: grid;
   gap: 9px;
-  background: var(--soft);
+  background: var(--surface-muted);
   padding: 14px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -620,7 +620,7 @@ onBeforeUnmount(() => {
 .history-panel {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   padding: var(--monitor-panel-padding, var(--space-5));
   min-width: 0;
 }
@@ -632,7 +632,8 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 h3 {
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 600;
   margin: 0 0 8px;
 }
 p {
@@ -651,11 +652,12 @@ label {
 select {
   min-width: 0;
   max-width: 100%;
-  border: 1px solid var(--line);
-  padding: 8px;
+  min-height: 40px;
+  border: 1px solid var(--control-border);
+  padding: 8px 10px;
   color: var(--text);
   background: var(--surface);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .metric-explanation {
   display: flex;

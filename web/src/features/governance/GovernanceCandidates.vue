@@ -183,19 +183,21 @@ function reset() {
           >
             <td data-label="节点 / 来源"
               ><strong class="gov-node-name">{{ node.name }}</strong
-              ><span class="gov-cell-secondary">{{ node.subscription || '来源未标注' }}</span
-              ><details class="gov-node-details"
-                ><summary>生命周期</summary
-                ><dl
-                  ><div
-                    ><dt>首次发现</dt><dd>{{ formatTime(node.first_seen) }}</dd></div
-                  ><div
-                    ><dt>成功 / 失败</dt
-                    ><dd>{{ count(node.successes) }} / {{ count(node.failures) }}</dd></div
-                  ><div
-                    ><dt>连续失败</dt><dd>{{ count(node.consecutive_failures) }}</dd></div
-                  ></dl
-                ></details
+              ><div class="gov-node-sub"
+                ><span class="gov-cell-secondary">{{ node.subscription || '来源未标注' }}</span
+                ><details class="gov-node-details"
+                  ><summary>生命周期</summary
+                  ><dl
+                    ><div
+                      ><dt>首次发现</dt><dd>{{ formatTime(node.first_seen) }}</dd></div
+                    ><div
+                      ><dt>成功 / 失败</dt
+                      ><dd>{{ count(node.successes) }} / {{ count(node.failures) }}</dd></div
+                    ><div
+                      ><dt>连续失败</dt><dd>{{ count(node.consecutive_failures) }}</dd></div
+                    ></dl
+                  ></details
+                ></div
               ></td
             >
             <td data-label="地区 / 协议"

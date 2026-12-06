@@ -314,10 +314,11 @@ function choose(value: IPKeyAction) {
 .key-state {
   font-size: 12px;
   color: var(--muted);
-  padding: 4px 8px;
-  background: var(--surface-muted);
-  border-radius: var(--radius-sm);
+  padding: 3px 9px;
+  background: var(--soft);
+  border-radius: var(--radius-pill);
   line-height: 1.5;
+  white-space: nowrap;
 }
 .key-state.configured {
   color: var(--green);

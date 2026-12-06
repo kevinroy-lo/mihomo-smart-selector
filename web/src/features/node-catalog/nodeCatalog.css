@@ -44,10 +44,10 @@
   align-items: center;
   border: 1px solid var(--line);
   background: var(--surface);
-  padding: 12px;
+  padding: 10px 12px;
   border-radius: var(--radius-sm);
   font-size: 13px;
-  min-height: 44px;
+  min-height: 40px;
 }
 .catalog-filters details[open] summary {
   border-color: var(--accent);
@@ -59,8 +59,8 @@ fieldset {
   z-index: 5;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px #00000014;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-soft);
   padding: 14px;
   margin: 6px 0 0;
   min-width: 240px;
@@ -104,12 +104,12 @@ fieldset small {
   font-size: 13px;
 }
 select {
-  padding: 10px;
-  border: 1px solid var(--line);
+  padding: 9px 10px;
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
-  min-height: 44px;
+  min-height: 40px;
   max-width: 100%;
 }
 .catalog-hint {
@@ -159,6 +159,9 @@ select {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 6px 12px;
+  min-height: 32px;
+  border-radius: var(--radius-pill);
   background: var(--soft);
   color: var(--text);
   overflow-wrap: anywhere;
@@ -203,7 +206,7 @@ select {
 .catalog-list {
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface);
   overflow: hidden;
 }
@@ -235,10 +238,12 @@ th {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--bg);
+  background: var(--surface-muted);
   padding: 6px 12px;
   border-bottom: 1px solid var(--line);
-  color: var(--catalog-muted);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
 }
 th button {
   display: flex;
@@ -300,11 +305,12 @@ th[aria-sort='descending'] {
   font-size: 11px;
 }
 .protocol-tag {
+  display: inline-block;
   font-size: 12px;
-  color: var(--catalog-muted);
-  background: var(--bg);
-  padding: 3px 6px;
-  border-radius: 4px;
+  color: var(--muted);
+  background: var(--soft);
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
 }
 .catalog-pagination {
   display: flex;
@@ -333,7 +339,8 @@ th[aria-sort='descending'] {
   padding: 40px 20px;
 }
 .catalog-empty h2 {
-  font-size: 18px;
+  font-size: 15px;
+  font-weight: 600;
 }
 .catalog-empty p {
   font-size: 13px;
@@ -343,9 +350,9 @@ th[aria-sort='descending'] {
 .catalog-detail {
   position: sticky;
   top: 16px;
-  padding: 20px;
+  padding: 24px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface);
   max-height: calc(100vh - 32px);
   overflow: auto;
@@ -415,6 +422,11 @@ th[aria-sort='descending'] {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+  }
+  select,
+  .catalog-filters summary,
+  .catalog-chips button {
+    min-height: 44px;
   }
   .catalog-tools {
     gap: 10px;

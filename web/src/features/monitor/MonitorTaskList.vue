@@ -91,7 +91,8 @@ function status(task: MonitorTask) {
   margin-bottom: var(--space-4);
 }
 .task-heading h2 {
-  font-size: 18px;
+  font-size: 15px;
+  font-weight: 600;
   margin: 0 0 8px;
 }
 .task-heading p,
@@ -119,9 +120,9 @@ function status(task: MonitorTask) {
   text-align: left;
   gap: 8px;
   min-width: 0;
-  padding: var(--space-4);
+  padding: var(--space-4) var(--space-4) var(--space-5);
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface);
   color: var(--text);
 }

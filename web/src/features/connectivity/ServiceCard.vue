@@ -259,9 +259,9 @@ function sampleLabel(index: number) {
   gap: 4px 12px;
   min-width: 0;
   min-height: 80px;
-  padding: 12px 16px;
+  padding: 14px 20px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 .service-card:hover {

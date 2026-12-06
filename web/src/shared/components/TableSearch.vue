@@ -72,8 +72,8 @@ defineExpose({ focus })
   color: var(--muted);
 }
 .table-search:focus-within {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 .table-search > svg {
   flex-shrink: 0;

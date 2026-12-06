@@ -8,6 +8,7 @@ import { useConnectivity } from './useConnectivity'
 import { useConnectivityBindings } from './useConnectivityBindings'
 import ServiceViewControls from './ServiceViewControls.vue'
 import ServiceFilters from './ServiceFilters.vue'
+import '../../shared/ui-surfaces.css'
 import type { Group, Scan, ServiceCatalog } from '../../shared/types/models'
 
 const props = defineProps<{
@@ -230,25 +231,39 @@ watch(visibleIds, async (ids) => {
   --connectivity-good-dot: #a3cf87;
 }
 .connectivity-empty {
-  padding: 24px 0;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 48px 24px;
+  margin-top: 16px;
   text-align: center;
   color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
 }
 .connectivity-empty strong {
   color: var(--text);
+  font-size: 15px;
   font-weight: 600;
 }
 .connectivity-empty p {
-  margin: 8px 0 12px;
+  margin: 0;
+  max-width: 46ch;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.connectivity-empty button {
+  margin-top: 8px;
 }
 .connectivity-explanation {
   display: flex;
   align-items: flex-start;
   gap: 10px;
   margin-top: 24px;
-  padding: 14px;
+  padding: 18px 20px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface-muted);
   color: var(--muted);
   font-size: 12px;
