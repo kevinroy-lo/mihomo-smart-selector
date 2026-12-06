@@ -60,6 +60,28 @@ func autoSubConfigFromEnv() autoSubConfig {
 	}
 }
 
+// subThresholds lets a big source survive a bad patch that would end a small
+// one: 200+ nodes at 40% still carries 80 usable exits, while a 10-node source
+// at 40% is effectively dead. Small sources also need more evidence before a
+// kill decision because a single probe wave can skew them.
+type subThresholds struct {
+	MaxHealthy  float64
+	MinEvidence float64
+	Streak      int
+	Tier        string
+}
+
+func thresholdsFor(total int, cfg autoSubConfig) subThresholds {
+	switch {
+	case total >= 120:
+		return subThresholds{MaxHealthy: 0.35, MinEvidence: 0.70, Streak: 4, Tier: "大源"}
+	case total < 30:
+		return subThresholds{MaxHealthy: 0.45, MinEvidence: 0.60, Streak: cfg.Streak, Tier: "小源"}
+	default:
+		return subThresholds{MaxHealthy: cfg.MaxHealthy, MinEvidence: cfg.MinEvidence, Streak: cfg.Streak, Tier: "中源"}
+	}
+}
+
 type subAction struct {
 	ID      string
 	Name    string
@@ -159,7 +181,8 @@ func (m *Manager) autoDisableSubs(parent context.Context) {
 			actions = append(actions, subAction{ID: id, Name: s.name, Guard: guard})
 			continue
 		}
-		minEvidence := int(float64(s.total) * cfg.MinEvidence)
+		tier := thresholdsFor(s.total, cfg)
+		minEvidence := int(float64(s.total) * tier.MinEvidence)
 		if minEvidence < cfg.MinNodes {
 			minEvidence = cfg.MinNodes
 		}
@@ -168,12 +191,12 @@ func (m *Manager) autoDisableSubs(parent context.Context) {
 		case s.total < cfg.MinNodes || evidence < minEvidence:
 			// Not enough of the source has been sampled: never guess.
 			guard.BadStreak = 0
-		case float64(s.recent)/float64(s.total) > cfg.MaxHealthy:
+		case float64(s.recent)/float64(s.total) > tier.MaxHealthy:
 			guard.BadStreak = 0
 		default:
 			guard.BadStreak++
-			if guard.BadStreak >= cfg.Streak && enabledCount > 1 {
-				guard.LastReason = fmt.Sprintf("近 %d 小时成功 %d/%d（%.0f%%），连续 %d 次判定", int(evidenceWindow.Hours()), s.recent, s.total, 100*float64(s.recent)/float64(s.total), guard.BadStreak)
+			if guard.BadStreak >= tier.Streak && enabledCount > 1 {
+				guard.LastReason = fmt.Sprintf("近 %d 小时成功 %d/%d（%.0f%%），连续 %d 次判定（%s档，阈值 %.0f%%）", int(evidenceWindow.Hours()), s.recent, s.total, 100*float64(s.recent)/float64(s.total), guard.BadStreak, tier.Tier, 100*tier.MaxHealthy)
 				actions = append(actions, subAction{ID: id, Name: s.name, Guard: guard, Reason: "disable", Healthy: s.recent, Total: s.total})
 				enabledCount--
 				continue

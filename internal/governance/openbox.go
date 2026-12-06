@@ -220,7 +220,8 @@ func (c *openBoxClient) put(ctx context.Context, path string, body any) error {
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return fmt.Errorf("面板写入 %s 返回 HTTP %d", path, resp.StatusCode)
+			detail, _ := io.ReadAll(io.LimitReader(resp.Body, 400))
+			return fmt.Errorf("面板写入 %s 返回 HTTP %d %s", path, resp.StatusCode, strings.TrimSpace(string(detail)))
 		}
 		return nil
 	}

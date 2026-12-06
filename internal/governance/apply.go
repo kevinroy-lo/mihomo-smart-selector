@@ -90,9 +90,11 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 	}
 
 	byID := map[string]map[string]any{}
+	byName := map[string]map[string]any{}
 	for _, item := range groups {
 		if g, ok := item.(map[string]any); ok {
 			byID[fmt.Sprint(g["id"])] = g
+			byName[fmt.Sprint(g["name"])] = g
 		}
 	}
 	existing := map[string]bool{}
@@ -129,6 +131,11 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 		base := template
 		if existing, ok := byID[id]; ok {
 			base = existing
+		} else if existing, ok := byName[name]; ok {
+			base = existing
+			if existingID := fmt.Sprint(existing["id"]); existingID != "" && existingID != "<nil>" {
+				id = existingID
+			}
 		}
 		g := map[string]any{}
 		for k, v := range base {
@@ -139,7 +146,7 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 		g["members"] = toAny(p.Members)
 		g["keywords"] = []any{}
 		g["subscriptionIds"] = []any{}
-		g["interval"], g["tolerance"] = "180s", 50
+		g["interval"], g["tolerance"] = poolInterval(p), 50
 		g["testUrl"] = "http://www.gstatic.com/generate_204"
 		g["enabled"] = true
 		if _, ok := byID[id]; ok {
@@ -276,4 +283,22 @@ func toAny(list []string) []any {
 		out = append(out, v)
 	}
 	return out
+}
+
+// poolInterval keeps a comfortable pool on a slower health check and a shaky
+// one on a faster one: failover latency matters most exactly when members are
+// failing. The floor stays at 60s so the kernel never becomes a probe storm.
+func poolInterval(p Policy) string {
+	if len(p.Members) == 0 {
+		return "120s"
+	}
+	ratio := float64(p.HealthyMembers) / float64(len(p.Members))
+	switch {
+	case ratio < 0.5:
+		return "60s"
+	case ratio < 0.8 || len(p.Members) < 4:
+		return "90s"
+	default:
+		return "120s"
+	}
 }
