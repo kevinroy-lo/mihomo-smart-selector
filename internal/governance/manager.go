@@ -507,7 +507,7 @@ func (m *Manager) snapshotLocked() Snapshot {
 		Policies:      append([]Policy(nil), m.state.Policies...),
 		Groups:        groups,
 		Events:        events,
-		Capabilities:  Capabilities{ControllerRead: m.connected, CandidateProbe: true, ProductionWrite: false},
+		Capabilities:  Capabilities{ControllerRead: m.connected, CandidateProbe: true, ProductionWrite: writesEnabled()},
 	}
 }
 
