@@ -28,6 +28,7 @@ interface DiscoveryOptions {
 // One progressive snapshot and polling lifecycle shared by all feature views.
 export function useControllerDiscovery(options: DiscoveryOptions) {
   const { access, failure } = options
+  const authFailed = shallowRef(false)
   const health = ref<Health | null>(null)
   const groups = ref<Group[]>([])
   const providers = ref<Provider[]>([])
@@ -114,11 +115,13 @@ export function useControllerDiscovery(options: DiscoveryOptions) {
       response[0].reason.status === 401
     ) {
       access.value = true
+      authFailed.value = true
       loading.value = false
       pending = false
       return
     }
     access.value = false
+    authFailed.value = false
     if (response[0].status === 'rejected')
       health.value = { status: 'degraded', mihomo_connected: false }
     const bad = response.find((item) => item.status === 'rejected') as
@@ -173,6 +176,7 @@ export function useControllerDiscovery(options: DiscoveryOptions) {
     window.removeEventListener('offline', resume)
   })
   return {
+    authFailed,
     health,
     groups,
     providers,

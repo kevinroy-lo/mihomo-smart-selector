@@ -36,6 +36,7 @@ const {
   access,
   token,
   unlock,
+  signOut,
   feedback,
   discovery,
   restoringForm,
@@ -44,7 +45,7 @@ const {
   historyView,
   navigation: actions,
 } = useApplication(provideUnsavedChanges())
-const { health, groups, services, load } = discovery
+const { health, groups, services, load, authFailed } = discovery
 const { notice, noticeWarning, failure } = feedback
 const {
   pendingChoice,
@@ -128,7 +129,14 @@ const currentPage = computed(
       <h1>Node Steward</h1>
       <p>Mihomo · Open-Box</p>
       <p>{{ t('输入局域网访问 token。') }}</p>
-      <p>{{ t('Token 仅保留在当前页面内存中，刷新后需重新输入。') }}</p>
+      <p>{{ t('Token 保存在本机浏览器，刷新后无需重新输入。') }}</p>
+      <p
+        v-if="authFailed"
+        class="access-error"
+        role="alert"
+      >
+        {{ t('Token 无效或已变更，请重新输入。') }}
+      </p>
       <label
         >LAN token<input
           v-model="token"
@@ -137,7 +145,12 @@ const currentPage = computed(
           autocomplete="current-password"
           :spellcheck="false"
       /></label>
-      <button :disabled="!token.trim()">{{ t('安全连接') }}</button>
+      <button
+        class="access-submit"
+        :disabled="!token.trim()"
+      >
+        {{ t('安全连接') }}
+      </button>
     </form>
   </main>
 
@@ -225,6 +238,13 @@ const currentPage = computed(
             health?.mihomo_connected ? t('Controller 已连接') : t('Controller 不可用')
           }}</span></div
         >
+        <button
+          class="sidebar-signout"
+          type="button"
+          @click="signOut"
+        >
+          {{ t('退出登录') }}
+        </button>
       </footer>
     </aside>
 

@@ -2,6 +2,7 @@ import type { Ref } from 'vue'
 import type { Group, Health, NodeSummary, Provider, Region, ServiceCatalog } from './models'
 
 export interface ControllerState {
+  authFailed: Ref<boolean>
   health: Ref<Health | null>
   groups: Ref<Group[]>
   providers: Ref<Provider[]>

@@ -1239,6 +1239,29 @@ meter::-moz-meter-bar {
   background: var(--primary);
   color: var(--on-primary);
 }
+.access-error {
+  color: var(--danger);
+  font-weight: 500;
+}
+.access-submit {
+  min-height: 44px;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+}
+.sidebar-signout {
+  width: 100%;
+  min-height: 34px;
+  margin-top: 10px;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 12px;
+}
+.sidebar-signout:hover {
+  color: var(--text);
+  border-color: var(--control-border);
+}
 .choice-dialog {
   width: min(460px, calc(100vw - 32px));
   padding: 28px;

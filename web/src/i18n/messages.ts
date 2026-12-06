@@ -320,6 +320,10 @@ export const en = {
   '管理服务配置、存储与界面偏好': 'Manage service configuration, storage and appearance',
   '输入局域网访问 token。': 'Enter the token for LAN access.',
   安全连接: 'Connect securely',
+  退出登录: 'Sign out',
+  'Token 无效或已变更，请重新输入。': 'The token is invalid or changed. Enter it again.',
+  'Token 保存在本机浏览器，刷新后无需重新输入。':
+    'The token is stored in this browser, so refreshes stay signed in.',
   跳至主内容: 'Skip to main content',
   主导航: 'Main navigation',
   项目版本: 'Project version',
