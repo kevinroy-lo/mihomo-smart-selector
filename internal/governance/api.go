@@ -108,6 +108,25 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
+	case "/apply":
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "仅支持 POST")
+			return
+		}
+		var body ApplyRequest
+		if !decode(w, r, &body) {
+			return
+		}
+		result, err := m.Apply(r.Context(), body)
+		if err != nil {
+			status := http.StatusConflict
+			if !writesEnabled() {
+				status = http.StatusForbidden
+			}
+			writeError(w, status, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
 	case "/policies":
 		if r.Method != http.MethodPut {
 			writeError(w, http.StatusMethodNotAllowed, "仅支持 PUT")

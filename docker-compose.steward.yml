@@ -15,6 +15,8 @@ services:
       OPENBOX_PASSWORD_FILE: /run/secrets/openbox_password
       OPENBOX_ALLOW_CONTROLLER_WRITE: "false"
       GOVERNANCE_DATA_DIR: /data/governance
+      GOVERNANCE_APPLY: "true"
+      GOVERNANCE_SOURCES: "美国-自动,香港-自动,日本-自动,韩国-自动,新加坡-自动,AI-欧洲,所有-自动"
     volumes:
       - /vol1/1000/Docker/node-steward/state:/data
       - /vol1/1000/Docker/node-steward/config/config.steward.yaml:/app/config.yaml:ro

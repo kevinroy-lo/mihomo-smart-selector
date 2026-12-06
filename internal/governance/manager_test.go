@@ -16,15 +16,18 @@ import (
 )
 
 type fakePanel struct {
-	mu        sync.Mutex
-	groups    groupResponse
-	subs      []panelSub
-	latency   map[string][]latencySample
-	delayErr  map[string]bool
-	delayOK   map[string]int
-	loginFail bool
-	delays    atomic.Int32
-	logins    atomic.Int32
+	mu         sync.Mutex
+	groups     groupResponse
+	subs       []panelSub
+	latency    map[string][]latencySample
+	delayErr   map[string]bool
+	delayOK    map[string]int
+	loginFail  bool
+	profile    map[string]any
+	putGroups  map[string]any
+	putProfile map[string]any
+	delays     atomic.Int32
+	logins     atomic.Int32
 }
 
 func (f *fakePanel) handler(t *testing.T) http.HandlerFunc {
@@ -46,6 +49,28 @@ func (f *fakePanel) handler(t *testing.T) http.HandlerFunc {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch {
+		case r.URL.Path == "/api/openbox/groups" && r.Method == http.MethodPut:
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			f.putGroups = body
+			if gs, ok := body["groups"].([]any); ok {
+				f.groups.Groups = nil
+				for _, item := range gs {
+					raw, _ := json.Marshal(item)
+					var g panelGroup
+					_ = json.Unmarshal(raw, &g)
+					f.groups.Groups = append(f.groups.Groups, g)
+				}
+			}
+			_, _ = w.Write([]byte(`{"applied":{"ok":true,"changed":1}}`))
+		case r.URL.Path == "/api/openbox/profile" && r.Method == http.MethodPut:
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			f.putProfile = body
+			f.profile = body
+			_, _ = w.Write([]byte(`{"applied":{"ok":true,"changed":1}}`))
+		case r.URL.Path == "/api/openbox/profile":
+			_ = json.NewEncoder(w).Encode(map[string]any{"profile": f.profile})
 		case r.URL.Path == "/api/openbox/groups":
 			_ = json.NewEncoder(w).Encode(f.groups)
 		case r.URL.Path == "/api/openbox/subscriptions":

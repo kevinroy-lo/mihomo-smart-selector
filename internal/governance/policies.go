@@ -15,7 +15,7 @@ func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
 	}
 	var out []Policy
 	for _, g := range m.groups {
-		if !strings.EqualFold(g.Type, "urltest") {
+		if !strings.EqualFold(g.Type, "urltest") || strings.HasPrefix(g.Name, "Steward-") {
 			continue
 		}
 		p := Policy{

@@ -23,7 +23,7 @@ const (
 	modeObserve = "observe"
 	maxPending  = 32
 	maxEvents   = 500
-	freshWindow = 15 * time.Minute
+	freshWindow = 30 * time.Minute
 	removedHold = 7 * 24 * time.Hour
 )
 
@@ -55,6 +55,7 @@ type Manager struct {
 	openboxBG    int
 	lastProbeSub string
 	nextWake     time.Time
+	nextEnforce  time.Time
 
 	events chan struct{}
 	cancel context.CancelFunc
@@ -158,6 +159,10 @@ func (m *Manager) loop(ctx context.Context) {
 			m.reconcile(ctx)
 		}
 		m.maybeProbe(ctx)
+		if writesEnabled() && (m.nextEnforce.IsZero() || !now.Before(m.nextEnforce)) {
+			m.nextEnforce = now.Add(30 * time.Second)
+			m.enforceBindings(ctx)
+		}
 	}
 }
 
@@ -404,6 +409,9 @@ func (m *Manager) load() error {
 	}
 	if p.PolicySwitch == nil {
 		p.PolicySwitch = map[string]bool{}
+	}
+	if p.Bindings == nil {
+		p.Bindings = map[string]string{}
 	}
 	if p.NextEventID == 0 {
 		p.NextEventID = 1

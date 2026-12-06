@@ -1,6 +1,7 @@
 package governance
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -172,6 +173,60 @@ type nodeInfo struct {
 	Protocol  []string            `json:"protocol"`
 }
 
+func (c *openBoxClient) getRaw(ctx context.Context, path string) (map[string]any, error) {
+	var out map[string]any
+	err := c.get(ctx, path, nil, &out)
+	return out, err
+}
+
+func (c *openBoxClient) put(ctx context.Context, path string, body any) error {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		c.mu.Lock()
+		cookies := append([]*http.Cookie(nil), c.cookies...)
+		c.mu.Unlock()
+		if len(cookies) == 0 {
+			if err := c.login(ctx); err != nil {
+				return err
+			}
+			c.mu.Lock()
+			cookies = append([]*http.Cookie(nil), c.cookies...)
+			c.mu.Unlock()
+		}
+		u := *c.base
+		u.Path = path
+		u.RawPath = ""
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, u.String(), bytes.NewReader(data))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		for _, ck := range cookies {
+			req.AddCookie(ck)
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			resp.Body.Close()
+			c.mu.Lock()
+			c.cookies = nil
+			c.mu.Unlock()
+			continue
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return fmt.Errorf("面板写入 %s 返回 HTTP %d", path, resp.StatusCode)
+		}
+		return nil
+	}
+	return errors.New("面板鉴权失效且续期后仍被拒绝")
+}
+
 func (c *openBoxClient) groups(ctx context.Context) (groupResponse, error) {
 	var out groupResponse
 	err := c.get(ctx, "/api/openbox/groups", nil, &out)
@@ -202,6 +257,24 @@ func (c *openBoxClient) probeQueue(ctx context.Context) (probeStats, error) {
 	var out probeStats
 	err := c.get(ctx, "/api/controller/openbox/probes", nil, &out)
 	return out, err
+}
+
+func (c *openBoxClient) proxies(ctx context.Context) (map[string]struct {
+	Now  string `json:"now"`
+	Type string `json:"type"`
+}, error) {
+	var out struct {
+		Proxies map[string]struct {
+			Now  string `json:"now"`
+			Type string `json:"type"`
+		} `json:"proxies"`
+	}
+	err := c.get(ctx, "/api/controller/proxies", nil, &out)
+	return out.Proxies, err
+}
+
+func (c *openBoxClient) selectGroup(ctx context.Context, group, member string) error {
+	return c.put(ctx, "/api/controller/proxies/"+url.PathEscape(group), map[string]string{"name": member})
 }
 
 func (c *openBoxClient) nodeInfo(ctx context.Context, name string) (nodeInfo, error) {
