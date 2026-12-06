@@ -98,10 +98,14 @@ func NewForConnection(cfg config.MihomoConfig, secret, configuredController stri
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DialContext = policy.DialContext
+	panelRoundTripper, err := panelTransport(transport, baseURL)
+	if err != nil {
+		return nil, err
+	}
 	return &HTTPClient{
 		baseURL: baseURL,
 		secret:  secret,
-		client: &http.Client{Timeout: time.Duration(cfg.RequestTimeoutSeconds) * time.Second, Transport: transport,
+		client: &http.Client{Timeout: time.Duration(cfg.RequestTimeoutSeconds) * time.Second, Transport: panelRoundTripper,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}, nil
 }

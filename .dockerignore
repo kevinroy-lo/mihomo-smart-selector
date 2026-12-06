@@ -1,0 +1,10 @@
+web/node_modules
+web/dist
+internal/api/static
+bin
+data
+.run
+.tools
+.hermes-plans
+*.db
+state.json

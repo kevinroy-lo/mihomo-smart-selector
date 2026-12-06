@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/Uddoo/mihomo-smart-selector/internal/config"
 	"github.com/Uddoo/mihomo-smart-selector/internal/connection"
+	"github.com/Uddoo/mihomo-smart-selector/internal/governance"
 	"github.com/Uddoo/mihomo-smart-selector/internal/ipintel"
 	"github.com/Uddoo/mihomo-smart-selector/internal/mihomo"
 	"github.com/Uddoo/mihomo-smart-selector/internal/monitor"
@@ -15,7 +16,7 @@ import (
 	"net/netip"
 )
 
-//go:embed static/*
+//go:embed all:static
 var embeddedStatic embed.FS
 
 type Server struct {
@@ -29,6 +30,11 @@ type Server struct {
 	connection *connection.Manager
 	ipSettings *ipintel.Settings
 	service    *serviceControl
+	governance *governance.Manager
+}
+
+func (s *Server) WithGovernance(manager *governance.Manager) {
+	s.governance = manager
 }
 
 func New(cfg config.HTTPConfig, manager *scan.Manager, controller mihomo.Client) (*Server, error) {

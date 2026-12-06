@@ -1,0 +1,178 @@
+package governance
+
+import (
+	"sort"
+	"strings"
+	"time"
+)
+
+// recommendPoliciesLocked derives per-group shortlists from fresh evidence.
+// Nothing here is applied to the panel; the list is a reviewable recommendation.
+func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
+	limit := m.settings.CandidateLimit
+	if limit < 1 {
+		limit = 6
+	}
+	var out []Policy
+	for _, g := range m.groups {
+		if !strings.EqualFold(g.Type, "urltest") {
+			continue
+		}
+		p := Policy{
+			ID:          g.ID,
+			Name:        g.Name,
+			SourceGroup: g.Name,
+			Enabled:     g.Enabled == nil || *g.Enabled,
+			Limit:       limit,
+			UpdatedAt:   now.Format(time.RFC3339),
+		}
+		if len(g.Keywords) > 0 {
+			p.Region = g.Keywords[0]
+		}
+		members := map[string]bool{}
+		for _, name := range g.Members {
+			members[name] = true
+		}
+		var candidates []*NodeRecord
+		for _, rec := range m.state.Nodes {
+			if rec.Status == "removed" {
+				continue
+			}
+			if sub := m.state.Subscriptions[rec.SubscriptionID]; sub != nil && sub.Enabled != nil && !*sub.Enabled {
+				continue
+			}
+			if len(members) > 0 {
+				if !members[rec.Name] {
+					continue
+				}
+			} else if len(g.Keywords) > 0 && !matchesKeywords(rec, g.Keywords) {
+				continue
+			}
+			candidates = append(candidates, rec)
+		}
+		sort.Slice(candidates, func(i, j int) bool {
+			a, b := candidates[i], candidates[j]
+			if (a.Status == "healthy") != (b.Status == "healthy") {
+				return a.Status == "healthy"
+			}
+			if a.Status == "healthy" && b.Status == "healthy" && a.DelayMS != b.DelayMS {
+				return a.DelayMS < b.DelayMS
+			}
+			return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		})
+		perSub := map[string]int{}
+		providers := map[string]bool{}
+		for _, rec := range candidates {
+			if rec.Status != "healthy" || rec.LastSuccess == nil || now.Sub(*rec.LastSuccess) > freshWindow {
+				continue
+			}
+			providers[rec.SubscriptionID] = true
+			if perSub[rec.SubscriptionID] >= 2 || len(p.Members) >= limit {
+				continue
+			}
+			perSub[rec.SubscriptionID]++
+			p.Members = append(p.Members, rec.Name)
+		}
+		p.HealthyMembers = len(p.Members)
+		p.ProviderCount = len(providers)
+		if p.HealthyMembers == 0 {
+			p.Issue = "暂无新鲜验证通过的候选；等待候选探测或检查来源"
+		} else if p.HealthyMembers < limit {
+			p.Issue = "候选不足：来自单一来源或多数节点尚未验证"
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out
+}
+
+// relevantNodesLocked marks nodes an enabled url-test group would consider.
+// Other nodes stay visible as unknown but are never probed by governance.
+func (m *Manager) relevantNodesLocked(groups []panelGroup) map[string]bool {
+	out := map[string]bool{}
+	for _, g := range groups {
+		if !strings.EqualFold(g.Type, "urltest") || (g.Enabled != nil && !*g.Enabled) {
+			continue
+		}
+		members := map[string]bool{}
+		for _, name := range g.Members {
+			members[name] = true
+		}
+		for id, rec := range m.state.Nodes {
+			if rec.Status == "removed" {
+				continue
+			}
+			if len(members) > 0 {
+				if members[rec.Name] {
+					out[id] = true
+				}
+			} else if len(g.Keywords) == 0 || matchesKeywords(rec, g.Keywords) {
+				out[id] = true
+			}
+		}
+	}
+	return out
+}
+
+func matchesKeywords(rec *NodeRecord, keywords []string) bool {
+	haystack := strings.ToLower(rec.Name + " " + rec.Region)
+	for _, kw := range keywords {
+		if kw = strings.ToLower(strings.TrimSpace(kw)); kw != "" && strings.Contains(haystack, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// saveSettings validates and persists an update, returning the applied copy.
+func (m *Manager) saveSettings(next Settings) (Settings, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if next.DiscoverySeconds < 30 || next.DiscoverySeconds > 600 {
+		return Settings{}, errString("对账间隔必须在 30–600 秒之间")
+	}
+	if next.RequestsPerMinute < 2 || next.RequestsPerMinute > 30 {
+		return Settings{}, errString("每分钟探测预算必须在 2–30 之间")
+	}
+	if next.MaxInflight < 1 || next.MaxInflight > 2 {
+		return Settings{}, errString("并发探测上限必须在 1–2 之间")
+	}
+	if next.CandidateLimit < 2 || next.CandidateLimit > 12 {
+		return Settings{}, errString("候选上限必须在 2–12 之间")
+	}
+	if next.ProbeTimeoutMS < 2000 || next.ProbeTimeoutMS > 15000 {
+		return Settings{}, errString("探测超时必须在 2000–15000 毫秒之间")
+	}
+	m.settings = next
+	if !next.Enabled {
+		m.deferred = 0
+	}
+	if err := m.saveLocked(); err != nil {
+		return Settings{}, err
+	}
+	return next, nil
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
+
+func (m *Manager) setPolicyEnabled(id string, enabled bool) ([]Policy, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	found := false
+	for i := range m.state.Policies {
+		if m.state.Policies[i].ID == id {
+			m.state.Policies[i].Enabled = enabled
+			m.state.Policies[i].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+			found = true
+		}
+	}
+	if !found {
+		return nil, errString("策略不存在")
+	}
+	if err := m.saveLocked(); err != nil {
+		return nil, err
+	}
+	return append([]Policy(nil), m.state.Policies...), nil
+}

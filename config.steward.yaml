@@ -1,0 +1,50 @@
+http:
+  listen: "0.0.0.0:8090"
+  api_token_env: NODE_STEWARD_TOKEN
+  allowed_cidrs:
+    - 192.168.1.0/24
+    - 100.64.0.0/10
+mihomo:
+  controller: "http://192.168.1.52:3036/api/controller"
+  secret_env: NODE_STEWARD_CONTROLLER_SECRET
+  request_timeout_seconds: 15
+storage:
+  path: /data/state/steward.db
+  retention:
+    scan_days: 14
+    max_scans: 200
+    audit_days: 30
+    max_audit: 5000
+scanner:
+  max_active_scans: 1
+  refine_top_k: 3
+  result_max_age_seconds: 600
+  concurrency: 1
+  batch_size: 3
+  max_total_candidates: 8
+  samples: 1
+  timeout_ms: 5000
+  min_success_rate: 0.95
+  median_target_ms: 300
+  p95_target_ms: 800
+  jitter_target_ms: 200
+  probes:
+    - name: reachability
+      url: https://www.gstatic.com/generate_204
+      expected_status: 204
+  default_probe_profile: reachability
+  probe_profiles:
+    - id: reachability
+      label: 可达性
+      transport_scope: HTTP latency only
+      probes:
+        - name: reachability
+          url: https://www.gstatic.com/generate_204
+          expected_status: 204
+  strict_verification:
+    enabled: false
+    max_candidates: 8
+regions: []
+region_overrides: {}
+auto_switch:
+  enabled: false

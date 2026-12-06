@@ -15,6 +15,7 @@ import (
 	"github.com/Uddoo/mihomo-smart-selector/internal/api"
 	"github.com/Uddoo/mihomo-smart-selector/internal/config"
 	"github.com/Uddoo/mihomo-smart-selector/internal/connection"
+	"github.com/Uddoo/mihomo-smart-selector/internal/governance"
 	"github.com/Uddoo/mihomo-smart-selector/internal/history"
 	"github.com/Uddoo/mihomo-smart-selector/internal/ipintel"
 	"github.com/Uddoo/mihomo-smart-selector/internal/mihomo"
@@ -108,6 +109,15 @@ func serveOnce(ctx context.Context, path string, storage *runtimeStorage) (bool,
 		return false, err
 	}
 	apiServer.WithMonitor(monitoring)
+	governor, err := governance.NewFromEnv()
+	if err != nil {
+		return false, fmt.Errorf("initialize node governance: %w", err)
+	}
+	if governor != nil {
+		apiServer.WithGovernance(governor)
+		defer governor.Close()
+		governor.Start(ctx)
+	}
 	apiServer.WithConnection(connections)
 	apiServer.WithIPIntelligenceSettings(ipSettings)
 	var boot [16]byte

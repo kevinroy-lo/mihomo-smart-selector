@@ -14,6 +14,7 @@ import {
   CodeXml,
   ExternalLink,
   Globe,
+  ShieldCheck,
 } from '@lucide/vue'
 import { useApplication } from './app/useApplication'
 import ScanWorkbench from './features/scan/ScanWorkbench.vue'
@@ -24,6 +25,7 @@ import AsyncPanel from './shared/components/AsyncPanel.vue'
 import { provideUnsavedChanges } from './app/unsavedChanges'
 import ProjectVersion from './shared/components/ProjectVersion.vue'
 const panels = {
+  governance: () => import('./features/governance/GovernancePage.vue'),
   nodes: () => import('./features/node-catalog/NodeCatalog.vue'),
   history: () => import('./features/history/SwitchHistory.vue'),
   monitor: () => import('./features/monitor/MonitoringPage.vue'),
@@ -59,6 +61,13 @@ const { openMonitorScan } = actions
 const { palette, mode: appearanceMode, theme, toggleTheme } = useAppearance()
 const workspace = useTemplateRef<HTMLElement>('workspace')
 const navigation = [
+  {
+    id: 'governance',
+    label: '节点治理',
+    shortLabel: '治理',
+    description: '持续发现订阅、验证节点健康，维护有据可查的候选推荐',
+    icon: ShieldCheck,
+  },
   {
     id: 'scan',
     label: '扫描工作台',
@@ -114,7 +123,8 @@ const currentPage = computed(
   >
     <form @submit.prevent="unlock">
       <LanguageSelect />
-      <h1>Mihomo Smart Selector</h1>
+      <h1>Node Steward</h1>
+      <p>Mihomo · Open-Box</p>
       <p>{{ t('输入局域网访问 token。') }}</p>
       <p>{{ t('Token 仅保留在当前页面内存中，刷新后需重新输入。') }}</p>
       <label
@@ -147,7 +157,7 @@ const currentPage = computed(
           :size="32"
           :stroke-width="1.6"
           aria-hidden="true"
-        /><div>Mihomo <small>Smart Selector</small></div></div
+        /><div>Node Steward <small>Mihomo · Open-Box</small></div></div
       >
       <nav :aria-label="t('主导航')">
         <button
@@ -248,8 +258,14 @@ const currentPage = computed(
         >{{ translateMessage(notice) }}</div
       >
 
+      <AsyncPanel
+        v-if="page === 'governance'"
+        key="governance"
+        :loader="panels.governance"
+      />
+
       <ScanWorkbench
-        v-if="page === 'scan'"
+        v-else-if="page === 'scan'"
         :state="scanView"
       />
 
@@ -347,3 +363,32 @@ const currentPage = computed(
     </dialog>
   </div>
 </template>
+
+<style scoped>
+.brand {
+  font-size: 18px;
+  gap: 9px;
+}
+.shell > aside > nav button,
+.header-actions button {
+  min-height: 44px;
+}
+@media (max-width: 760px) {
+  .shell > aside > nav {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+  .shell > aside > nav button {
+    min-width: 0;
+    padding-inline: 3px;
+  }
+}
+@media (max-width: 600px) {
+  .brand {
+    font-size: 17px;
+  }
+  .shell > aside > nav button {
+    gap: 4px;
+    font-size: 11px;
+  }
+}
+</style>
