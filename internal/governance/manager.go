@@ -56,6 +56,7 @@ type Manager struct {
 	lastProbeSub string
 	nextWake     time.Time
 	nextEnforce  time.Time
+	nextAutoSub  time.Time
 
 	events chan struct{}
 	cancel context.CancelFunc
@@ -159,6 +160,10 @@ func (m *Manager) loop(ctx context.Context) {
 			m.reconcile(ctx)
 		}
 		m.maybeProbe(ctx)
+		if writesEnabled() && (m.nextAutoSub.IsZero() || !now.Before(m.nextAutoSub)) {
+			m.nextAutoSub = now.Add(2 * time.Minute)
+			m.autoDisableSubs(ctx)
+		}
 		if writesEnabled() && (m.nextEnforce.IsZero() || !now.Before(m.nextEnforce)) {
 			m.nextEnforce = now.Add(30 * time.Second)
 			m.enforceBindings(ctx)
@@ -469,8 +474,13 @@ func (m *Manager) snapshotLocked() Snapshot {
 		return strings.ToLower(nodes[i].Name) < strings.ToLower(nodes[j].Name)
 	})
 	subs := make([]SubRecord, 0, len(m.state.Subscriptions))
-	for _, s := range m.state.Subscriptions {
-		subs = append(subs, *s)
+	for id, s := range m.state.Subscriptions {
+		copied := *s
+		if g := m.state.SubGuards[id]; g != nil && g.AutoDisabledAt != nil {
+			copied.AutoDisabled = true
+			copied.AutoReason = g.LastReason
+		}
+		subs = append(subs, copied)
 	}
 	sort.Slice(subs, func(i, j int) bool { return strings.ToLower(subs[i].Name) < strings.ToLower(subs[j].Name) })
 	groups := make([]GroupView, 0, len(m.groups))

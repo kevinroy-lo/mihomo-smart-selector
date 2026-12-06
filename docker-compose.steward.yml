@@ -16,6 +16,12 @@ services:
       OPENBOX_ALLOW_CONTROLLER_WRITE: "false"
       GOVERNANCE_DATA_DIR: /data/governance
       GOVERNANCE_APPLY: "true"
+      GOVERNANCE_AUTO_DISABLE: "true"
+      GOVERNANCE_AUTO_DISABLE_MAX_HEALTHY_RATIO: "0.50"
+      GOVERNANCE_AUTO_DISABLE_MIN_EVIDENCE: "0.60"
+      GOVERNANCE_AUTO_DISABLE_STREAK: "3"
+      GOVERNANCE_AUTO_DISABLE_GRACE_HOURS: "24"
+      GOVERNANCE_AUTO_DISABLE_RECHECK_HOURS: "72"
       GOVERNANCE_SOURCES: "美国-自动,香港-自动,日本-自动,韩国-自动,新加坡-自动,AI-欧洲,所有-自动"
     volumes:
       - /vol1/1000/Docker/node-steward/state:/data

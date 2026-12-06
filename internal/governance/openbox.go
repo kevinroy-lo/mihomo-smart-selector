@@ -243,6 +243,12 @@ func (c *openBoxClient) subscriptions(ctx context.Context) ([]panelSub, error) {
 	return out.Subscriptions, nil
 }
 
+// setSubscriptionEnabled toggles a source in Open-Box. Used only by the
+// auto-quarantine pass; the URL and node list stay intact so it is reversible.
+func (c *openBoxClient) setSubscriptionEnabled(ctx context.Context, id string, enabled bool) error {
+	return c.put(ctx, "/api/openbox/subscriptions/"+url.PathEscape(id), map[string]any{"enabled": enabled})
+}
+
 func (c *openBoxClient) latencyHistory(ctx context.Context) (map[string][]latencySample, error) {
 	var out struct {
 		History map[string][]latencySample `json:"history"`

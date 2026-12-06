@@ -78,6 +78,10 @@ type SubRecord struct {
 	Cooling   int        `json:"cooling"`
 	LastSeen  *time.Time `json:"last_seen,omitempty"`
 	LastError string     `json:"last_error,omitempty"`
+	// AutoDisabled is set when the governance layer quarantined this source
+	// for a sustained low healthy ratio; disabling is reversible in Open-Box.
+	AutoDisabled bool   `json:"auto_disabled,omitempty"`
+	AutoReason   string `json:"auto_reason,omitempty"`
 }
 
 type Event struct {
@@ -168,4 +172,5 @@ type persisted struct {
 	BlockedSubs   map[string]string      `json:"blocked_subscriptions,omitempty"`
 	PolicySwitch  map[string]bool        `json:"policy_overrides,omitempty"`
 	Bindings      map[string]string      `json:"policy_bindings,omitempty"`
+	SubGuards     map[string]*SubGuard   `json:"sub_guards,omitempty"`
 }

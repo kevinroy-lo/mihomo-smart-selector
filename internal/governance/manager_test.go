@@ -49,6 +49,18 @@ func (f *fakePanel) handler(t *testing.T) http.HandlerFunc {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/openbox/subscriptions/") && r.Method == http.MethodPut:
+			id := strings.TrimPrefix(r.URL.Path, "/api/openbox/subscriptions/")
+			var body struct {
+				Enabled *bool `json:"enabled"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			for i := range f.subs {
+				if f.subs[i].ID == id && body.Enabled != nil {
+					f.subs[i].Enabled = body.Enabled
+				}
+			}
+			_, _ = w.Write([]byte(`{"changed":true}`))
 		case r.URL.Path == "/api/openbox/groups" && r.Method == http.MethodPut:
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
