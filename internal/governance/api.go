@@ -39,6 +39,12 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, m.Snapshot())
+	case "/filter":
+		if r.Method != http.MethodGet {
+			writeError(w, http.StatusMethodNotAllowed, "仅支持 GET")
+			return
+		}
+		writeJSON(w, http.StatusOK, m.MobileFilter())
 	case "/settings":
 		if r.Method != http.MethodPut {
 			writeError(w, http.StatusMethodNotAllowed, "仅支持 PUT")
