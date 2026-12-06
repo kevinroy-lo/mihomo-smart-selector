@@ -68,6 +68,17 @@ type NodeRecord struct {
 	SubscriptionIdx int        `json:"-"`
 }
 
+// PolicySource is a durable definition of a recommendation source (region +
+// keywords). It is captured from Open-Box groups the first time they are seen,
+// so disabling or deleting a source group does not stop pool replenishment.
+type PolicySource struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Keywords []string `json:"keywords,omitempty"`
+	Members  []string `json:"members,omitempty"`
+	SeenAt   string   `json:"seen_at,omitempty"`
+}
+
 type SubRecord struct {
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
@@ -173,4 +184,5 @@ type persisted struct {
 	PolicySwitch  map[string]bool        `json:"policy_overrides,omitempty"`
 	Bindings      map[string]string      `json:"policy_bindings,omitempty"`
 	SubGuards     map[string]*SubGuard   `json:"sub_guards,omitempty"`
+	Sources       []PolicySource         `json:"sources,omitempty"`
 }

@@ -13,8 +13,19 @@ func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
 	if limit < 1 {
 		limit = 6
 	}
+	// Prefer durable source definitions: they survive the operator disabling or
+	// deleting the original Open-Box group.
+	sources := m.state.Sources
+	if len(sources) == 0 {
+		for _, g := range m.groups {
+			if strings.EqualFold(g.Type, "urltest") && !strings.HasPrefix(g.Name, "Steward-") {
+				sources = append(sources, PolicySource{ID: g.ID, Name: g.Name, Keywords: g.Keywords, Members: g.Members})
+			}
+		}
+	}
 	var out []Policy
-	for _, g := range m.groups {
+	for _, s := range sources {
+		g := panelGroup{ID: s.ID, Name: s.Name, Type: "urltest", Keywords: s.Keywords, Members: s.Members}
 		if !strings.EqualFold(g.Type, "urltest") || strings.HasPrefix(g.Name, "Steward-") {
 			continue
 		}

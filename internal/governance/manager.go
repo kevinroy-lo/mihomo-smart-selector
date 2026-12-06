@@ -329,7 +329,8 @@ func (m *Manager) reconcile(ctx context.Context) {
 		}
 	}
 	m.groups = groups.Groups
-	m.probables = m.relevantNodesLocked(groups.Groups)
+	m.rememberSourcesLocked(groups.Groups, now)
+	m.probables = m.sampleableNodesLocked()
 	m.state.Policies = m.recommendPoliciesLocked(now)
 	m.updatedAt = ptr(now)
 	m.state.UpdatedAt = m.updatedAt
@@ -340,6 +341,44 @@ func (m *Manager) reconcile(ctx context.Context) {
 		m.appendEventLocked(now, "reconciled", "info", fmt.Sprintf("目录对账完成：%d 节点 / %d 订阅", len(observed), len(subs)), "", "")
 	}
 	_ = m.saveLocked()
+}
+
+// rememberSourcesLocked keeps the recommendation source definitions even after
+// the operator disables the corresponding Open-Box group.
+func (m *Manager) rememberSourcesLocked(groups []panelGroup, now time.Time) {
+	index := map[string]int{}
+	for i, s := range m.state.Sources {
+		index[s.Name] = i
+	}
+	for _, g := range groups {
+		if !strings.EqualFold(g.Type, "urltest") || strings.HasPrefix(g.Name, "Steward-") {
+			continue
+		}
+		s := PolicySource{ID: g.ID, Name: g.Name, Keywords: g.Keywords, Members: g.Members, SeenAt: now.Format(time.RFC3339)}
+		if i, ok := index[g.Name]; ok {
+			m.state.Sources[i] = s
+		} else {
+			index[g.Name] = len(m.state.Sources)
+			m.state.Sources = append(m.state.Sources, s)
+		}
+	}
+}
+
+// sampleableNodesLocked is every node from an enabled source. Group membership
+// is irrelevant: governance samples subscriptions, not Open-Box groups, so a
+// paused group cannot blind health evidence or source evaluation.
+func (m *Manager) sampleableNodesLocked() map[string]bool {
+	out := map[string]bool{}
+	for id, rec := range m.state.Nodes {
+		if rec.Status == "removed" {
+			continue
+		}
+		if sub := m.state.Subscriptions[rec.SubscriptionID]; sub != nil && sub.Enabled != nil && !*sub.Enabled {
+			continue
+		}
+		out[id] = true
+	}
+	return out
 }
 
 func (m *Manager) fail(message string) {
