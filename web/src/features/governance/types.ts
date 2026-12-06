@@ -27,6 +27,9 @@ export interface GovernanceSubscription {
   cooling: number
   last_seen?: Timestamp
   last_error?: string
+  // Set when the governance layer quarantined this source automatically.
+  auto_disabled?: boolean
+  auto_reason?: string
 }
 
 export interface GovernanceNode {

@@ -173,7 +173,7 @@ func (m *Manager) autoDisableSubs(parent context.Context) {
 		default:
 			guard.BadStreak++
 			if guard.BadStreak >= cfg.Streak && enabledCount > 1 {
-				guard.LastReason = fmt.Sprintf("近 %s 成功 %d/%d（%.0f%%），连续 %d 次判定", evidenceWindow, s.recent, s.total, 100*float64(s.recent)/float64(s.total), guard.BadStreak)
+				guard.LastReason = fmt.Sprintf("近 %d 小时成功 %d/%d（%.0f%%），连续 %d 次判定", int(evidenceWindow.Hours()), s.recent, s.total, 100*float64(s.recent)/float64(s.total), guard.BadStreak)
 				actions = append(actions, subAction{ID: id, Name: s.name, Guard: guard, Reason: "disable", Healthy: s.recent, Total: s.total})
 				enabledCount--
 				continue

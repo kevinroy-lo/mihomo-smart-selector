@@ -18,6 +18,7 @@ const filtered = computed(() =>
 )
 const result = computed(() => pageSlice(filtered.value, page.value, 24))
 function lifecycle(source: GovernanceSubscription) {
+  if (source.auto_disabled) return { label: '已自动停用', status: 'cooling' }
   if (source.enabled === false) return { label: '来源关闭', status: 'removed' }
   if (source.last_error) return { label: '发现异常', status: 'suspect' }
   if (source.enabled === null) return { label: '启用状态未上报', status: 'unknown' }
@@ -88,6 +89,11 @@ function lifecycle(source: GovernanceSubscription) {
           ><div
             ><dt>冷却</dt><dd>{{ count(source.cooling) }}</dd></div
           ></dl
+        >
+        <p
+          v-if="source.auto_disabled && source.auto_reason"
+          class="gov-inline-error"
+          >{{ source.auto_reason }}</p
         >
         <p
           v-if="source.last_error"
