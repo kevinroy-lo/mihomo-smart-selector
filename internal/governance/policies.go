@@ -29,12 +29,13 @@ func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
 		if !strings.EqualFold(g.Type, "urltest") || strings.HasPrefix(g.Name, "Steward-") {
 			continue
 		}
+		plimit := m.candidateLimitForLocked(g.Name, limit)
 		p := Policy{
 			ID:          g.ID,
 			Name:        g.Name,
 			SourceGroup: g.Name,
 			Enabled:     g.Enabled == nil || *g.Enabled,
-			Limit:       limit,
+			Limit:       plimit,
 			UpdatedAt:   now.Format(time.RFC3339),
 		}
 		// Recommendations must not silently undo an operator's explicit pause.
@@ -82,7 +83,7 @@ func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
 				continue
 			}
 			providers[rec.SubscriptionID] = true
-			if perSub[rec.SubscriptionID] >= 2 || len(p.Members) >= limit {
+			if perSub[rec.SubscriptionID] >= 2 || len(p.Members) >= plimit {
 				continue
 			}
 			perSub[rec.SubscriptionID]++
@@ -92,13 +93,56 @@ func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
 		p.ProviderCount = len(providers)
 		if p.HealthyMembers == 0 {
 			p.Issue = "暂无新鲜验证通过的候选；等待候选探测或检查来源"
-		} else if p.HealthyMembers < limit {
+		} else if p.HealthyMembers < plimit {
 			p.Issue = "候选不足：来自单一来源或多数节点尚未验证"
 		}
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out
+}
+
+// candidateLimitForLocked widens or narrows the candidate list by how hungry
+// the matching managed pool is: a full pool wastes probes on extra candidates,
+// a starving pool needs a wider net to refill.
+func (m *Manager) candidateLimitForLocked(sourceGroup string, fallback int) int {
+	name := "Steward-" + sourceGroup
+	for _, g := range m.groups {
+		if g.Name != name {
+			continue
+		}
+		healthy := 0
+		for _, member := range g.Members {
+			for _, rec := range m.state.Nodes {
+				if rec != nil && rec.Name == member && rec.Status == "healthy" {
+					healthy++
+					break
+				}
+			}
+		}
+		switch {
+		case healthy >= 5:
+			if fallback > 4 {
+				return 4
+			}
+		case healthy >= 3:
+			return clampLimit(fallback, 5, 7)
+		default:
+			return clampLimit(fallback+3, 8, 10)
+		}
+		break
+	}
+	return fallback
+}
+
+func clampLimit(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
 
 // relevantNodesLocked marks nodes an enabled url-test group would consider.

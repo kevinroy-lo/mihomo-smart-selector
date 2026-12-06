@@ -154,6 +154,18 @@ type Capabilities struct {
 	ProductionWrite bool `json:"production_write"`
 }
 
+// DemandView exposes the adaptive probe budget so the panel can explain why the
+// effective allowance differs from the configured one.
+type DemandView struct {
+	Tier        string     `json:"tier"`
+	Proxied     int        `json:"proxied_connections"`
+	Budget      int        `json:"effective_budget"`
+	Boosted     bool       `json:"boosted"`
+	PoolMembers int        `json:"pool_members"`
+	Error       string     `json:"error,omitempty"`
+	At          *time.Time `json:"at,omitempty"`
+}
+
 type Snapshot struct {
 	Enabled       bool         `json:"enabled"`
 	Mode          string       `json:"mode"`
@@ -163,6 +175,7 @@ type Snapshot struct {
 	Settings      Settings     `json:"settings"`
 	Summary       Summary      `json:"summary"`
 	Queue         QueueView    `json:"queue"`
+	Demand        DemandView   `json:"demand"`
 	Subscriptions []SubRecord  `json:"subscriptions"`
 	Nodes         []NodeRecord `json:"nodes"`
 	Policies      []Policy     `json:"policies"`

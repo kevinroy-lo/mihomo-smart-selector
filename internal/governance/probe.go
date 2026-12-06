@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/rand"
 	"sort"
 	"time"
@@ -26,8 +27,17 @@ func (m *Manager) usedBudgetLocked(now time.Time) int {
 	return len(m.budget)
 }
 
-func (m *Manager) takeBudgetLocked(now time.Time) bool {
-	if m.usedBudgetLocked(now) >= m.settings.RequestsPerMinute {
+// takeBudgetLocked reserves one probe slot. A managed pool member may overshoot
+// the tier budget by up to failoverBoost so L1 freshness is never starved by a
+// quiet-hour budget cut; everything else respects the tier allowance.
+func (m *Manager) takeBudgetLocked(now time.Time, poolCritical bool) bool {
+	limit, _ := m.effectiveBudgetLocked(now)
+	used := m.usedBudgetLocked(now)
+	if poolCritical {
+		if used >= limit+failoverBoost {
+			return false
+		}
+	} else if used >= limit {
 		return false
 	}
 	m.budget = append(m.budget, now)
@@ -71,15 +81,16 @@ func (m *Manager) maybeProbe(parent context.Context) {
 		m.mu.Unlock()
 		return
 	}
-	if !m.takeBudgetLocked(now) {
-		rec := m.state.Nodes[id]
+	rec := m.state.Nodes[id]
+	critical := rec != nil && m.poolMembers[id] &&
+		(rec.LastProbe == nil || now.Sub(*rec.LastProbe) >= poolFreshSLA)
+	if !m.takeBudgetLocked(now, critical) {
 		if rec != nil {
 			rec.NextProbe = ptr(now.Add(10 * time.Second))
 		}
 		m.mu.Unlock()
 		return
 	}
-	rec := m.state.Nodes[id]
 	rec.SubscriptionIdx = 0
 	m.lastProbeSub = rec.SubscriptionID
 	if manual {
@@ -107,11 +118,10 @@ func (m *Manager) pickLocked(now time.Time) (string, bool) {
 		}
 	}
 	type cand struct {
-		id      string
-		cooling bool
-		never   bool
-		last    time.Time
-		sub     string
+		id       string
+		score    float64
+		critical bool
+		sub      string
 	}
 	var all []cand
 	for id, rec := range m.state.Nodes {
@@ -122,47 +132,79 @@ func (m *Manager) pickLocked(now time.Time) (string, bool) {
 			continue
 		}
 		// A node that keeps failing would otherwise consume budget forever:
-		// after 8 consecutive failures, park it for six hours.
-		if rec.Consecutive >= 8 && rec.LastProbe != nil && now.Sub(*rec.LastProbe) < 6*time.Hour {
+		// after 8 consecutive failures, park it for six hours unless it is a
+		// managed pool member (pools need a working member more than they need
+		// to save a probe).
+		if rec.Consecutive >= 8 && rec.LastProbe != nil && now.Sub(*rec.LastProbe) < 6*time.Hour && !m.poolMembers[id] {
 			continue
 		}
+		age := 24 * time.Hour
+		if rec.LastProbe != nil {
+			age = now.Sub(*rec.LastProbe)
+		}
+		critical := m.poolMembers[id] && age >= poolFreshSLA
 		switch rec.Status {
-		case "cooling":
 		case "healthy":
-			// Healthy nodes are re-verified only on explicit request or when stale.
-			if rec.LastSuccess != nil && now.Sub(*rec.LastSuccess) <= freshWindow {
+			// Healthy non-pool nodes wait for the 30-minute staleness sweep.
+			if !critical && rec.LastSuccess != nil && now.Sub(*rec.LastSuccess) <= freshWindow {
 				continue
 			}
-		default:
 		}
-		var last time.Time
-		if rec.LastProbe != nil {
-			last = *rec.LastProbe
+		score := urgencyScore(rec, age, m.poolMembers[id], now)
+		if rec.SubscriptionID == m.lastProbeSub {
+			score -= 25 // fairness: avoid probing one source back-to-back
 		}
-		all = append(all, cand{id: id, cooling: rec.Status == "cooling", never: rec.LastProbe == nil, last: last, sub: rec.SubscriptionID})
+		all = append(all, cand{id: id, score: score, critical: critical, sub: rec.SubscriptionID})
 	}
 	if len(all) == 0 {
 		return "", false
 	}
 	sort.Slice(all, func(i, j int) bool {
-		a, b := all[i], all[j]
-		if a.cooling != b.cooling {
-			return a.cooling
+		if all[i].score != all[j].score {
+			return all[i].score > all[j].score
 		}
-		if a.never != b.never {
-			return a.never
-		}
-		if !a.last.Equal(b.last) {
-			return a.last.Before(b.last)
-		}
-		return a.id < b.id
+		return all[i].id < all[j].id
 	})
-	for _, c := range all {
-		if c.sub != m.lastProbeSub {
-			return c.id, false
+	return all[0].id, false
+}
+
+// urgencyScore ranks a probe by how much the decision depends on fresh data:
+// managed members past their SLA first, then nodes whose state is unknown or
+// cooling (a coin flip is worth a probe), then merely stale nodes.
+func urgencyScore(rec *NodeRecord, age time.Duration, pool bool, now time.Time) float64 {
+	score := 0.0
+	if pool {
+		score += 100
+		if age >= poolFreshSLA {
+			score += 60 * float64(age-poolFreshSLA) / float64(poolFreshSLA)
 		}
 	}
-	return all[0].id, false
+	switch rec.Status {
+	case "cooling":
+		score += 55
+	case "unknown", "":
+		score += 40
+	case "healthy":
+		score += 5
+	}
+	if rec.LastProbe == nil {
+		score += 35
+	}
+	// Uncertainty: a node with a mixed record is closer to the decision
+	// boundary than one that has been dead for hours.
+	total := rec.Successes + rec.Failures
+	if total > 0 {
+		rate := float64(rec.Successes) / float64(total)
+		score += 25 * (1 - math.Abs(rate-0.5)*2)
+	}
+	// Age term, capped at one hour so ancient entries cannot dominate forever.
+	if hours := age.Hours(); hours > 0 {
+		if hours > 1 {
+			hours = 1
+		}
+		score += 10 * hours
+	}
+	return score
 }
 
 func (m *Manager) probeOne(ctx context.Context, id string) {
@@ -216,7 +258,11 @@ func (m *Manager) probeOne(ctx context.Context, id string) {
 		rec.Successes++
 		rec.Consecutive = 0
 		rec.LastSuccess = ptr(now)
-		rec.NextProbe = ptr(now.Add(30 * time.Minute))
+		if m.poolMembers[id] {
+			rec.NextProbe = ptr(now.Add(poolFreshSLA))
+		} else {
+			rec.NextProbe = ptr(now.Add(30 * time.Minute))
+		}
 		rec.Source = "steward"
 		rec.LastReason = ""
 	} else {
@@ -231,8 +277,14 @@ func (m *Manager) probeOne(ctx context.Context, id string) {
 		rec.Source = "steward"
 		rec.LastReason = reason
 		backoff := 60 * time.Second << min(rec.Consecutive-1, 6)
+		if m.poolMembers[id] && backoff > 10*time.Minute {
+			backoff = 10 * time.Minute
+		}
 		jitter := time.Duration(rand.Int63n(int64(backoff / 5)))
 		rec.NextProbe = ptr(now.Add(backoff - backoff/10 + jitter))
+		if rec.Consecutive == 1 && m.poolMembers[id] {
+			m.demand.BoostUntil = now.Add(boostWindow)
+		}
 		if rec.Consecutive == 2 && rec.Successes > 0 {
 			m.appendEventLocked(now, "unhealthy", "warn", "候选连续两次验证失败，进入退避", name, sub)
 		}

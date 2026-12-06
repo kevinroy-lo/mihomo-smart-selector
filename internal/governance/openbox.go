@@ -280,6 +280,29 @@ func (c *openBoxClient) proxies(ctx context.Context) (map[string]struct {
 	return out.Proxies, err
 }
 
+// proxiedConnections counts live connections whose chain leaves the machine,
+// i.e. the LAN actually using the proxy right now.
+func (c *openBoxClient) proxiedConnections(ctx context.Context) (int, error) {
+	var out struct {
+		Connections []struct {
+			Chains []string `json:"chains"`
+		} `json:"connections"`
+	}
+	if err := c.get(ctx, "/api/controller/connections", nil, &out); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, conn := range out.Connections {
+		for _, chain := range conn.Chains {
+			if chain != "" && chain != "DIRECT" && chain != "REJECT" {
+				n++
+				break
+			}
+		}
+	}
+	return n, nil
+}
+
 func (c *openBoxClient) selectGroup(ctx context.Context, group, member string) error {
 	return c.put(ctx, "/api/controller/proxies/"+url.PathEscape(group), map[string]string{"name": member})
 }

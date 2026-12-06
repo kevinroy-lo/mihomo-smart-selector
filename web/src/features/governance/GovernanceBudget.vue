@@ -108,6 +108,13 @@ async function submit() {
           >并发上限 {{ count(data.settings.max_inflight) }} · 单次超时
           {{ count(data.settings.probe_timeout_ms) }} ms</small
         >
+        <small v-if="data.demand">
+          自适应档位 {{ data.demand.tier }} · 代理连接
+          {{ count(data.demand.proxied_connections) }} · 实际预算
+          {{ count(data.demand.effective_budget) }} 次/分 · 池内成员
+          {{ count(data.demand.pool_members) }}
+          <template v-if="data.demand.boosted"> · 切换增强中</template>
+        </small>
       </div>
       <dl class="gov-queue-stats">
         <div

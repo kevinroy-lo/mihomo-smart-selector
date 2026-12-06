@@ -96,6 +96,14 @@ export interface GovernanceSnapshot {
     removed: number
     policies: number
   }
+  demand?: {
+    tier: string
+    proxied_connections: number
+    effective_budget: number
+    boosted: boolean
+    pool_members: number
+    error?: string
+  }
   queue: {
     running: number
     pending: number

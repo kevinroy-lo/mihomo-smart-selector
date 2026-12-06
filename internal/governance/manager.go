@@ -58,6 +58,9 @@ type Manager struct {
 	nextEnforce   time.Time
 	nextAutoSub   time.Time
 	nextAutoApply time.Time
+	nextDemand    time.Time
+	demand        demandState
+	poolMembers   map[string]bool
 
 	events chan struct{}
 	cancel context.CancelFunc
@@ -159,6 +162,10 @@ func (m *Manager) loop(ctx context.Context) {
 		}
 		if due {
 			m.reconcile(ctx)
+		}
+		if m.nextDemand.IsZero() || !now.Before(m.nextDemand) {
+			m.nextDemand = now.Add(demandInterval)
+			go m.sampleDemand(ctx)
 		}
 		m.maybeProbe(ctx)
 		if writesEnabled() && (m.nextAutoSub.IsZero() || !now.Before(m.nextAutoSub)) {
@@ -340,6 +347,23 @@ func (m *Manager) reconcile(ctx context.Context) {
 		}
 	}
 	m.groups = groups.Groups
+	m.poolMembers = map[string]bool{}
+	byName := map[string]string{}
+	for id, rec := range m.state.Nodes {
+		if rec != nil {
+			byName[rec.Name] = id
+		}
+	}
+	for _, g := range groups.Groups {
+		if !strings.HasPrefix(g.Name, "Steward-") {
+			continue
+		}
+		for _, member := range g.Members {
+			if id, ok := byName[member]; ok {
+				m.poolMembers[id] = true
+			}
+		}
+	}
 	m.rememberSourcesLocked(groups.Groups, now)
 	m.probables = m.sampleableNodesLocked()
 	m.state.Policies = m.recommendPoliciesLocked(now)
@@ -495,6 +519,21 @@ func (m *Manager) saveLocked() error {
 
 func (m *Manager) snapshotLocked() Snapshot {
 	now := time.Now().UTC()
+	budget, boosted := m.effectiveBudgetLocked(now)
+	demand := DemandView{
+		Tier:        m.demand.Tier,
+		Proxied:     m.demand.Proxied,
+		Budget:      budget,
+		Boosted:     boosted,
+		PoolMembers: len(m.poolMembers),
+		Error:       m.demand.Err,
+	}
+	if !m.demand.At.IsZero() {
+		demand.At = ptr(m.demand.At)
+	}
+	if demand.Tier == "" {
+		demand.Tier = tierNormal
+	}
 	nodes := make([]NodeRecord, 0, len(m.state.Nodes))
 	summary := Summary{Subscriptions: len(m.state.Subscriptions), Policies: len(m.state.Policies)}
 	for _, rec := range m.state.Nodes {
@@ -567,7 +606,8 @@ func (m *Manager) snapshotLocked() Snapshot {
 		LastError:     m.lastError,
 		Settings:      m.settings,
 		Summary:       summary,
-		Queue:         QueueView{Running: m.inflight, Pending: pending, Used: m.usedBudgetLocked(now), Limit: m.settings.RequestsPerMinute, Deferred: m.deferred, OldestSeconds: int(oldest.Seconds()), OpenboxBackground: m.openboxBG},
+		Queue:         QueueView{Running: m.inflight, Pending: pending, Used: m.usedBudgetLocked(now), Limit: budget, Deferred: m.deferred, OldestSeconds: int(oldest.Seconds()), OpenboxBackground: m.openboxBG},
+		Demand:        demand,
 		Subscriptions: subs,
 		Nodes:         nodes,
 		Policies:      append([]Policy(nil), m.state.Policies...),
