@@ -1,3 +1,57 @@
+.gov-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.gov-summary-number {
+  display: block;
+  margin: 14px 0 8px;
+  font-size: 30px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.gov-summary p {
+  font-size: 12px;
+  line-height: 1.7;
+}
+.gov-advanced > summary {
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--gov-radius);
+  background: var(--surface);
+  cursor: pointer;
+  font-weight: 600;
+}
+.gov-advanced-content {
+  display: grid;
+  gap: 18px;
+  padding-top: 18px;
+}
+.gov-advanced-content > .gov-between {
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12px;
+}
+@media (max-width: 1100px) {
+  .gov-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 420px) {
+  .gov-summary {
+    gap: 10px;
+  }
+  .gov-summary > .gov-panel {
+    padding: 14px;
+  }
+  .gov-summary h2 {
+    font-size: 14px;
+  }
+  .gov-summary-number {
+    font-size: 26px;
+  }
+}
+
 .governance {
   display: grid;
   gap: 18px;

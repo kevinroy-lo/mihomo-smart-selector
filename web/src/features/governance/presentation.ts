@@ -28,6 +28,16 @@ const dates = new Intl.DateTimeFormat('zh-CN', {
   hour12: false,
 })
 
+// UI warning thresholds, not a claim that the backend queue is full.
+export function queueNotice(queue: GovernanceSnapshot['queue']) {
+  const notices: string[] = []
+  if (queue.pending >= 100 || queue.deferred >= 100 || queue.oldest_seconds >= 300)
+    notices.push('治理任务积压较多或等待较久，请在高级管理中检查预算与事件。')
+  if (queue.openbox_background != null && queue.openbox_background >= 100)
+    notices.push('Open-Box 后台任务较多，不受本页预算控制；暂停治理不代表这些任务会停止。')
+  return notices.join(' ')
+}
+
 export function count(value: number | null | undefined) {
   return typeof value === 'number' && Number.isFinite(value) ? numbers.format(value) : '—'
 }

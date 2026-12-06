@@ -161,18 +161,37 @@ const currentPage = computed(
       >
       <nav :aria-label="t('主导航')">
         <button
-          v-for="item in navigation"
-          :key="item.id"
-          :class="{ active: page === item.id }"
-          :aria-label="t(item.label)"
-          :aria-current="page === item.id ? 'page' : undefined"
-          @click="page = item.id"
+          :class="{ active: page === navigation[0].id }"
+          :aria-label="t(navigation[0].label)"
+          :aria-current="page === navigation[0].id ? 'page' : undefined"
+          @click="page = navigation[0].id"
           ><component
-            :is="item.icon"
+            :is="navigation[0].icon"
             aria-hidden="true"
-          /><span class="nav-full">{{ t(item.label) }}</span
-          ><span class="nav-short">{{ t(item.shortLabel) }}</span></button
+          /><span class="nav-full">{{ t(navigation[0].label) }}</span
+          ><span class="nav-short">{{ t(navigation[0].shortLabel) }}</span></button
         >
+        <details
+          class="advanced-navigation"
+          :open="page !== 'governance' || undefined"
+        >
+          <summary>高级工具</summary>
+          <div class="advanced-navigation-items">
+            <button
+              v-for="item in navigation.slice(1)"
+              :key="item.id"
+              :class="{ active: page === item.id }"
+              :aria-label="t(item.label)"
+              :aria-current="page === item.id ? 'page' : undefined"
+              @click="page = item.id"
+              ><component
+                :is="item.icon"
+                aria-hidden="true"
+              /><span class="nav-full">{{ t(item.label) }}</span
+              ><span class="nav-short">{{ t(item.shortLabel) }}</span></button
+            >
+          </div>
+        </details>
       </nav>
       <footer class="sidebar-footer">
         <a
@@ -365,6 +384,23 @@ const currentPage = computed(
 </template>
 
 <style scoped>
+.advanced-navigation > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 10px 12px;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+}
+.advanced-navigation-items {
+  display: grid;
+  gap: 4px;
+  padding-left: 8px;
+}
+.advanced-navigation-items button {
+  min-height: 42px;
+}
 .brand {
   font-size: 18px;
   gap: 9px;
@@ -375,11 +411,19 @@ const currentPage = computed(
 }
 @media (max-width: 760px) {
   .shell > aside > nav {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
   }
   .shell > aside > nav button {
     min-width: 0;
     padding-inline: 3px;
+  }
+  .advanced-navigation[open] {
+    grid-column: 1 / -1;
+  }
+  .advanced-navigation-items {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding-left: 0;
   }
 }
 @media (max-width: 600px) {

@@ -4,6 +4,7 @@ import {
   filterNodes,
   formatTime,
   pageSlice,
+  queueNotice,
   relativeTime,
   settingsError,
   statusLabel,
@@ -98,6 +99,22 @@ test('missing and zero timestamps remain unknown and future probes are displayed
   assert.equal(statusLabel('suspect'), '可疑')
   assert.equal(statusLabel('cooling'), '冷却中')
   assert.equal(statusLabel('removed'), '已移除')
+})
+
+test('large queues and long waits are called out without claiming saturation', () => {
+  const queue = {
+    running: 0,
+    pending: 0,
+    used: 0,
+    limit: 12,
+    deferred: 0,
+    oldest_seconds: 0,
+  }
+  assert.equal(queueNotice(queue), '')
+  assert.match(queueNotice({ ...queue, pending: 100 }), /积压较多/)
+  assert.match(queueNotice({ ...queue, oldest_seconds: 300 }), /等待较久/)
+  assert.match(queueNotice({ ...queue, openbox_background: 100 }), /不受本页预算控制/)
+  assert.equal(queueNotice({ ...queue, openbox_background: null }), '')
 })
 
 test('invalid budgets are rejected rather than silently clamped', () => {
