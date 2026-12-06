@@ -48,15 +48,16 @@ type Manager struct {
 	lowStreak     int
 	lastLowAt     time.Time
 
-	budget       []time.Time
-	pending      map[string]time.Time
-	inflight     int
-	deferred     int
-	openboxBG    int
-	lastProbeSub string
-	nextWake     time.Time
-	nextEnforce  time.Time
-	nextAutoSub  time.Time
+	budget        []time.Time
+	pending       map[string]time.Time
+	inflight      int
+	deferred      int
+	openboxBG     int
+	lastProbeSub  string
+	nextWake      time.Time
+	nextEnforce   time.Time
+	nextAutoSub   time.Time
+	nextAutoApply time.Time
 
 	events chan struct{}
 	cancel context.CancelFunc
@@ -163,6 +164,9 @@ func (m *Manager) loop(ctx context.Context) {
 		if writesEnabled() && (m.nextAutoSub.IsZero() || !now.Before(m.nextAutoSub)) {
 			m.nextAutoSub = now.Add(2 * time.Minute)
 			m.autoDisableSubs(ctx)
+		}
+		if writesEnabled() && autoApplyEnabled() && (m.nextAutoApply.IsZero() || !now.Before(m.nextAutoApply)) {
+			m.autopilot(ctx)
 		}
 		if writesEnabled() && (m.nextEnforce.IsZero() || !now.Before(m.nextEnforce)) {
 			m.nextEnforce = now.Add(30 * time.Second)

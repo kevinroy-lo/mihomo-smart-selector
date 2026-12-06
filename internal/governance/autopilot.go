@@ -1,0 +1,92 @@
+package governance
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+// autoApplyEnabled turns pool maintenance from an operator action into a
+// background duty. It is opt-in on top of GOVERNANCE_APPLY so a deployment can
+// keep the manual confirm gate while still probing.
+func autoApplyEnabled() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("GOVERNANCE_AUTO_APPLY")), "true")
+}
+
+// autoApplyNeededLocked reports why the managed pools no longer match the live
+// catalogue. It only inspects pools owned by the steward; native Open-Box
+// groups are never touched.
+func (m *Manager) autoApplyNeededLocked() (bool, string) {
+	if len(m.state.Bindings) == 0 {
+		return false, ""
+	}
+	pools := 0
+	for _, g := range m.groups {
+		if !strings.HasPrefix(g.Name, "Steward-") {
+			continue
+		}
+		pools++
+		healthy, dangling := 0, 0
+		for _, member := range g.Members {
+			rec, ok := m.state.Nodes[member]
+			if !ok || rec.RemovedAt != nil {
+				dangling++
+				continue
+			}
+			if rec.Status == "healthy" {
+				healthy++
+			}
+		}
+		if dangling > 0 {
+			return true, fmt.Sprintf("%s 有 %d 个失效成员", g.Name, dangling)
+		}
+		if healthy < 2 {
+			return true, fmt.Sprintf("%s 仅 %d 个健康成员", g.Name, healthy)
+		}
+	}
+	if pools == 0 {
+		return true, "受管池缺失"
+	}
+	return false, ""
+}
+
+// autopilot rebuilds the managed pools when they drift from the catalogue. It
+// reuses the operator's bindings, writes a snapshot first, and rate-limits
+// itself so a broken upstream cannot turn into a write loop.
+func (m *Manager) autopilot(ctx context.Context) {
+	if !writesEnabled() || !autoApplyEnabled() {
+		return
+	}
+	now := time.Now().UTC()
+	m.mu.Lock()
+	if !m.settings.Enabled {
+		m.mu.Unlock()
+		return
+	}
+	if !m.nextAutoApply.IsZero() && now.Before(m.nextAutoApply) {
+		m.mu.Unlock()
+		return
+	}
+	need, reason := m.autoApplyNeededLocked()
+	bindings := make(map[string]string, len(m.state.Bindings))
+	for k, v := range m.state.Bindings {
+		bindings[k] = v
+	}
+	if !need {
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Unlock()
+
+	res, err := m.Apply(ctx, ApplyRequest{Confirm: true, Bindings: bindings})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextAutoApply = now.Add(15 * time.Minute)
+	if err != nil {
+		m.appendEventLocked(now, "autopilot", "warn", "自动补池失败："+reason+"；"+err.Error(), "", "")
+		return
+	}
+	m.appendEventLocked(now, "autopilot", "info", fmt.Sprintf("自动补池：%s（%d 组，备份 %s）", reason, len(res.Groups), res.Backup), "", "")
+}

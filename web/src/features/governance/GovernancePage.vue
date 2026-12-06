@@ -134,7 +134,7 @@ function diagnosticsKey(event: KeyboardEvent, index: number) {
             :size="16"
             :class="{ 'gov-spinning': loading }"
             aria-hidden="true"
-          />刷新
+          />刷新数据
         </button>
         <button
           class="gov-button"
@@ -279,7 +279,7 @@ function diagnosticsKey(event: KeyboardEvent, index: number) {
                 :size="16"
                 :class="{ 'gov-spinning': busy === 'reconcile' }"
                 aria-hidden="true"
-              />{{ busy === 'reconcile' ? '提交中…' : '重新发现' }}</button
+              />{{ busy === 'reconcile' ? '提交中…' : '重新发现来源' }}</button
             >
           </div>
           <div

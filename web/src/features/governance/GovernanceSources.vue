@@ -10,10 +10,18 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ candidates: [id: string] }>()
 const search = ref('')
+const attentionOnly = ref(false)
 const page = ref(1)
+function needsAttention(source: GovernanceSubscription) {
+  if (source.auto_disabled || source.enabled === false || source.last_error) return true
+  return source.node_count > 0 && healthRatio(source) < 35
+}
+const attentionCount = computed(() => props.subscriptions.filter(needsAttention).length)
 const filtered = computed(() =>
-  props.subscriptions.filter((source) =>
-    source.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()),
+  props.subscriptions.filter(
+    (source) =>
+      source.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()) &&
+      (!attentionOnly.value || needsAttention(source)),
   ),
 )
 const result = computed(() => pageSlice(filtered.value, page.value, 24))
@@ -44,7 +52,28 @@ function healthTone(source: GovernanceSubscription) {
       ><div
         ><h2 id="sources-title">{{ subscriptions.length }} 个来源</h2
         ><p>健康、待验证与冷却状态实时汇总；已停用来源保留记录。</p></div
-      ><label class="gov-source-search"
+      ><div
+        class="gov-source-filters"
+        role="group"
+        aria-label="来源筛选"
+      >
+        <button
+          type="button"
+          class="gov-filter"
+          :class="{ active: !attentionOnly }"
+          @click="attentionOnly = false; page = 1"
+        >
+          全部 {{ subscriptions.length }}
+        </button>
+        <button
+          type="button"
+          class="gov-filter"
+          :class="{ active: attentionOnly }"
+          @click="attentionOnly = true; page = 1"
+        >
+          需关注 {{ attentionCount }}
+        </button>
+      </div><label class="gov-source-search"
         ><span class="sr-only">搜索订阅来源</span
         ><Search
           :size="17"
