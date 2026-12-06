@@ -166,4 +166,5 @@ type persisted struct {
 	Events        []Event                `json:"events"`
 	NextEventID   int64                  `json:"next_event_id"`
 	BlockedSubs   map[string]string      `json:"blocked_subscriptions,omitempty"`
+	PolicySwitch  map[string]bool        `json:"policy_overrides,omitempty"`
 }

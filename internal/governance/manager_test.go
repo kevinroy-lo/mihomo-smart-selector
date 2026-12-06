@@ -289,3 +289,29 @@ func TestDiscoveryDeadlineDoesNotDrift(t *testing.T) {
 		t.Fatal("manual request must reconcile immediately")
 	}
 }
+
+func TestPolicyToggleSurvivesReconcile(t *testing.T) {
+	f := &fakePanel{groups: groupFixture("A | 美国-01")}
+	m := newTestManager(t, f)
+	m.reconcile(context.Background())
+	snap := m.Snapshot()
+	if len(snap.Policies) != 1 || !snap.Policies[0].Enabled {
+		t.Fatalf("expected one enabled policy: %+v", snap.Policies)
+	}
+	id := snap.Policies[0].ID
+	if _, err := m.setPolicyEnabled(id, false); err != nil {
+		t.Fatal(err)
+	}
+	m.reconcile(context.Background())
+	snap = m.Snapshot()
+	if snap.Policies[0].Enabled {
+		t.Fatal("reconcile must not overwrite an operator's policy pause")
+	}
+	if _, err := m.setPolicyEnabled(id, true); err != nil {
+		t.Fatal(err)
+	}
+	m.reconcile(context.Background())
+	if !m.Snapshot().Policies[0].Enabled {
+		t.Fatal("policy resume must also persist")
+	}
+}

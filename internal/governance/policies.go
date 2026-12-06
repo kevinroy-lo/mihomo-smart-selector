@@ -26,6 +26,10 @@ func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
 			Limit:       limit,
 			UpdatedAt:   now.Format(time.RFC3339),
 		}
+		// Recommendations must not silently undo an operator's explicit pause.
+		if value, ok := m.state.PolicySwitch[g.ID]; ok {
+			p.Enabled = value
+		}
 		if len(g.Keywords) > 0 {
 			p.Region = g.Keywords[0]
 		}
@@ -161,6 +165,10 @@ func (m *Manager) setPolicyEnabled(id string, enabled bool) ([]Policy, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	found := false
+	if m.state.PolicySwitch == nil {
+		m.state.PolicySwitch = map[string]bool{}
+	}
+	m.state.PolicySwitch[id] = enabled
 	for i := range m.state.Policies {
 		if m.state.Policies[i].ID == id {
 			m.state.Policies[i].Enabled = enabled

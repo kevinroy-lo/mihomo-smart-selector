@@ -402,6 +402,9 @@ func (m *Manager) load() error {
 	if p.BlockedSubs == nil {
 		p.BlockedSubs = map[string]string{}
 	}
+	if p.PolicySwitch == nil {
+		p.PolicySwitch = map[string]bool{}
+	}
 	if p.NextEventID == 0 {
 		p.NextEventID = 1
 	}
