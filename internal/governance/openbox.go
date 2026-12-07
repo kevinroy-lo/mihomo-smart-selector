@@ -17,6 +17,23 @@ import (
 
 // openBoxClient is the only caller of the panel. It uses the panel's documented
 // cookie login, keeps the cookie in memory only, and never shells out.
+// panelHTTPError carries the status code so callers can tell "this node timed
+// out" (504/408) from "the panel had a problem" (400/5xx/transport).
+type panelHTTPError struct {
+	Path   string
+	Status int
+}
+
+func (e *panelHTTPError) Error() string {
+	return fmt.Sprintf("面板接口 %s 返回 HTTP %d", e.Path, e.Status)
+}
+
+// nodeTimeoutError means the panel answered but the node produced no delay:
+// that is a node-level failure, not an inconclusive probe.
+type nodeTimeoutError struct{}
+
+func (e *nodeTimeoutError) Error() string { return "探测返回非正延迟" }
+
 type openBoxClient struct {
 	base     *url.URL
 	password string
@@ -111,7 +128,7 @@ func (c *openBoxClient) get(ctx context.Context, path string, query url.Values, 
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("面板接口 %s 返回 HTTP %d", path, resp.StatusCode)
+			return &panelHTTPError{Path: path, Status: resp.StatusCode}
 		}
 		return json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(out)
 	}
@@ -328,7 +345,7 @@ func (c *openBoxClient) delay(ctx context.Context, name, probeURL string, timeou
 		return 0, err
 	}
 	if out.Delay <= 0 {
-		return 0, errors.New("探测返回非正延迟")
+		return 0, &nodeTimeoutError{}
 	}
 	return out.Delay, nil
 }

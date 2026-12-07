@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand"
+	"net/http"
 	"sort"
 	"time"
 )
@@ -112,10 +114,10 @@ func (m *Manager) maybeProbe(parent context.Context) {
 // pickLocked prefers manual requests, then cooling nodes that are due, then
 // never-probed nodes; subscription rotation avoids starving one provider.
 func (m *Manager) pickLocked(now time.Time) (string, bool) {
-	for id, at := range m.pending {
-		if now.Sub(at) < 5*time.Second {
-			return id, true
-		}
+	// Manual requests win over the scheduler regardless of how long they have
+	// waited: a 5-second window used to silently drop them on a busy tick.
+	for id := range m.pending {
+		return id, true
 	}
 	type cand struct {
 		id       string
@@ -265,11 +267,21 @@ func (m *Manager) probeOne(ctx context.Context, id string) {
 		}
 		rec.Source = "steward"
 		rec.LastReason = ""
+	} else if isMissingProxy(err) {
+		// 404 from the delay endpoint means the controller has no such proxy:
+		// the subscription was disabled or its group is no longer enabled.
+		// Retrying every minute would just burn the budget.
+		rec.Status = "unknown"
+		rec.LastReason = "面板中不存在该节点（订阅停用或分组未启用）"
+		rec.NextProbe = ptr(now.Add(6 * time.Hour))
+	} else if probeInconclusive(err) {
+		// The panel/transport failed, so we learned nothing about the node.
+		// Counting this as a node failure used to park perfectly good nodes for
+		// six hours whenever Open-Box hiccuped (e.g. during an apply/restart).
+		rec.LastReason = "探测中断（不计失败）：" + err.Error()
+		rec.NextProbe = ptr(now.Add(time.Minute))
 	} else {
 		reason := "探测失败或超时"
-		if err != nil {
-			reason = err.Error()
-		}
 		rec.Failures++
 		rec.Consecutive++
 		rec.DelayMS = 0
@@ -298,4 +310,33 @@ func (m *Manager) maybeWakeLocked() {
 	case m.events <- struct{}{}:
 	default:
 	}
+}
+
+// probeInconclusive reports whether the probe told us nothing about the node.
+// A 504/408 from the delay endpoint means the node itself timed out (a real
+// failure); 4xx/5xx codes and transport errors mean the panel or network broke.
+func probeInconclusive(err error) bool {
+	var timeoutErr *nodeTimeoutError
+	if errors.As(err, &timeoutErr) {
+		return false
+	}
+	var panelErr *panelHTTPError
+	if errors.As(err, &panelErr) {
+		// Open-Box reports a node that cannot be dialed as 503 with the node's
+		// own error body ("... connect error: ..."), and a probe timeout as 504.
+		// Both are node-level facts. 400/404 (bad tag) and 500/502 (panel bug)
+		// tell us nothing about the node.
+		switch panelErr.Status {
+		case http.StatusServiceUnavailable, http.StatusGatewayTimeout, http.StatusRequestTimeout:
+			return false
+		default:
+			return true
+		}
+	}
+	return true // transport errors and malformed responses never prove the node is dead
+}
+
+func isMissingProxy(err error) bool {
+	var panelErr *panelHTTPError
+	return errors.As(err, &panelErr) && panelErr.Status == http.StatusNotFound
 }
