@@ -32,10 +32,16 @@
 /* Controls ------------------------------------------------------------------ */
 .governance :deep(.gov-panel) {
   min-width: 0;
-  padding: 18px 20px;
+  padding: 16px 18px;
   border: 1px solid var(--line);
   border-radius: var(--gov-radius);
   background: var(--surface);
+  box-shadow: 0 1px 2px rgba(17, 32, 25, 0.05);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.governance :deep(.gov-panel:hover) {
+  border-color: var(--control-border);
+  box-shadow: 0 3px 12px rgba(17, 32, 25, 0.08);
 }
 .governance :deep(.gov-button) {
   display: inline-flex;
@@ -1315,5 +1321,44 @@
 @media (max-width: 700px) {
   .gov-workbench > .gov-between {
     align-items: flex-start;
+  }
+}
+/* ---- compact mobile cards ---- */
+@media (max-width: 700px) {
+  .gov-status-bar {
+    padding: 12px 14px;
+    border-radius: 14px;
+  }
+  .gov-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .gov-summary .gov-panel {
+    padding: 10px 12px 11px;
+  }
+  .gov-summary-number {
+    font-size: 24px;
+    letter-spacing: -0.5px;
+  }
+  .gov-panel {
+    border-radius: 14px;
+  }
+  .governance {
+    gap: 12px;
+  }
+}
+
+/* "启用状态未上报" needs attention, so it must not read as a neutral chip. */
+.governance :deep(.gov-badge.unknown) {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+
+@media (max-width: 700px) {
+  .governance {
+    gap: 10px;
+  }
+  .gov-summary + * {
+    margin-top: -2px;
   }
 }
