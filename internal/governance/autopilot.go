@@ -48,7 +48,14 @@ func (m *Manager) autoApplyNeededLocked() (bool, string) {
 		if dangling > 0 {
 			return true, fmt.Sprintf("%s 有 %d 个失效成员", g.Name, dangling)
 		}
-		if healthy < 2 {
+		// Pools are meant to hold 4-6 members; a pool sitting at 2-3 healthy
+		// members still works for the kernel but starves anything that reads the
+		// pool as a list (phones, per-region bindings), so top it up earlier.
+		floor := 4
+		if len(g.Members) < floor {
+			floor = len(g.Members)
+		}
+		if floor > 0 && healthy < floor {
 			return true, fmt.Sprintf("%s 仅 %d 个健康成员", g.Name, healthy)
 		}
 	}
