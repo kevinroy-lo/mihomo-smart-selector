@@ -34,6 +34,9 @@ func (m *Manager) autoApplyNeededLocked() (bool, string) {
 			continue
 		}
 		pools++
+		if hierarchyEnabled() && (g.Name == aiPool || g.Name == allPool) {
+			continue // selectors contain groups, not NodeRecords
+		}
 		healthy, dangling := 0, 0
 		for _, member := range g.Members {
 			rec, ok := byName[member]
@@ -57,6 +60,21 @@ func (m *Manager) autoApplyNeededLocked() (bool, string) {
 		}
 		if floor > 0 && healthy < floor {
 			return true, fmt.Sprintf("%s 仅 %d 个健康成员", g.Name, healthy)
+		}
+	}
+	if hierarchyEnabled() {
+		for _, p := range m.state.Policies {
+			if !p.Enabled || len(p.Members) == 0 {
+				continue
+			}
+			for _, g := range m.groups {
+				if g.Name != "Steward-"+p.Name || g.Name == allPool {
+					continue
+				}
+				if len(g.Members) != len(p.Members) {
+					return true, fmt.Sprintf("%s 候选数 %d→%d", g.Name, len(g.Members), len(p.Members))
+				}
+			}
 		}
 	}
 	if pools == 0 {

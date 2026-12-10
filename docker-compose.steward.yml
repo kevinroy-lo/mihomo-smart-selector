@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: node-steward:0.6.4-governance
+    image: node-steward:hierarchy2-20261210
     container_name: node-steward
     restart: unless-stopped
     command: ["-config", "/app/config.yaml"]
@@ -23,7 +23,10 @@ services:
       GOVERNANCE_AUTO_DISABLE_STREAK: "3"
       GOVERNANCE_AUTO_DISABLE_GRACE_HOURS: "24"
       GOVERNANCE_AUTO_DISABLE_RECHECK_HOURS: "72"
-      GOVERNANCE_SOURCES: "美国-自动,香港-自动,日本-自动,韩国-自动,新加坡-自动,AI-欧洲,所有-自动"
+      GOVERNANCE_HIERARCHY: "true"
+      GOVERNANCE_MOBILE_RESERVE: "0"
+      GOVERNANCE_SHARE_TOKEN: "1fde95a3d3abb1b84b0706fdcab80ba487baeb898b04ab96"
+      GOVERNANCE_SOURCES: "美国-自动,香港-自动,日本-自动,新加坡-自动"
     volumes:
       - /vol1/1000/Docker/node-steward/state:/data
       - /vol1/1000/Docker/node-steward/config/config.steward.yaml:/app/config.yaml:ro

@@ -60,7 +60,7 @@ func (m *Manager) MobileFilter() MobileFilter {
 			continue
 		}
 		members := []string{}
-		for _, name := range g.Members {
+		for _, name := range m.managedLeavesLocked(g.Name, map[string]bool{}) {
 			rec := byName[name]
 			if rec == nil || rec.RemovedAt != nil || rec.Status != "healthy" {
 				continue

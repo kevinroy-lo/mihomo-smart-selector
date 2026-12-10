@@ -110,6 +110,9 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 		if len(allow) > 0 && !allow[p.SourceGroup] {
 			continue
 		}
+		if hierarchyEnabled() && (p.Name == "所有-自动" || retiredPool("Steward-"+p.Name)) {
+			continue
+		}
 		minHealthy, minProviders := 4, 2
 		if existing["Steward-"+p.Name] {
 			minHealthy, minProviders = 1, 1
@@ -159,7 +162,8 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 		byID[id] = base
 		names = append(names, name)
 	}
-	stewardNames := append([]string(nil), names...)
+	groups = reconcileHierarchy(groups)
+	stewardNames := []string{}
 	for _, item := range groups {
 		if g, ok := item.(map[string]any); ok {
 			if n := fmt.Sprint(g["name"]); strings.HasPrefix(n, "Steward-") {

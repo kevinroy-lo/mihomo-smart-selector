@@ -61,6 +61,7 @@ type Manager struct {
 	nextDemand    time.Time
 	demand        demandState
 	poolMembers   map[string]bool
+	shareNames    map[string]bool
 
 	events chan struct{}
 	cancel context.CancelFunc
@@ -347,6 +348,7 @@ func (m *Manager) reconcile(ctx context.Context) {
 		}
 	}
 	m.groups = groups.Groups
+	m.shareNames = m.sharePayloadNames()
 	m.poolMembers = map[string]bool{}
 	byName := map[string]string{}
 	for id, rec := range m.state.Nodes {

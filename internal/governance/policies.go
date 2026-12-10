@@ -1,6 +1,9 @@
 package governance
 
 import (
+	"context"
+	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -25,6 +28,9 @@ func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
 	}
 	var out []Policy
 	for _, s := range sources {
+		if hierarchyEnabled() && s.Name != "美国-自动" && s.Name != "香港-自动" && s.Name != "日本-自动" && s.Name != "新加坡-自动" {
+			continue
+		}
 		g := panelGroup{ID: s.ID, Name: s.Name, Type: "urltest", Keywords: s.Keywords, Members: s.Members}
 		if !strings.EqualFold(g.Type, "urltest") || strings.HasPrefix(g.Name, "Steward-") {
 			continue
@@ -52,6 +58,9 @@ func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
 		var candidates []*NodeRecord
 		for _, rec := range m.state.Nodes {
 			if rec.Status == "removed" || rec.Manual {
+				continue
+			}
+			if len(m.shareNames) > 0 && !m.shareNames[rec.Name] {
 				continue
 			}
 			if sub := m.state.Subscriptions[rec.SubscriptionID]; sub != nil && sub.Enabled != nil && !*sub.Enabled {
@@ -89,6 +98,24 @@ func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
 			perSub[rec.SubscriptionID]++
 			p.Members = append(p.Members, rec.Name)
 		}
+		if hierarchyEnabled() && p.HealthyMembers < plimit {
+			// First spread across sources; fill remaining slots from already
+			// verified candidates when a small region has fewer than 3 sources.
+			chosen := map[string]bool{}
+			for _, name := range p.Members {
+				chosen[name] = true
+			}
+			for _, rec := range candidates {
+				if len(p.Members) >= plimit {
+					break
+				}
+				if chosen[rec.Name] || rec.Status != "healthy" || rec.LastSuccess == nil || now.Sub(*rec.LastSuccess) > freshWindow {
+					continue
+				}
+				p.Members = append(p.Members, rec.Name)
+				chosen[rec.Name] = true
+			}
+		}
 		p.HealthyMembers = len(p.Members)
 		p.ProviderCount = len(providers)
 		if p.HealthyMembers == 0 {
@@ -106,6 +133,44 @@ func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
 // the matching managed pool is: a full pool wastes probes on extra candidates,
 // a starving pool needs a wider net to refill.
 func (m *Manager) candidateLimitForLocked(sourceGroup string, fallback int) int {
+	if hierarchyEnabled() {
+		return fallback
+	}
+	return legacyAdaptiveCandidateLimitUnused(m, sourceGroup, fallback)
+}
+
+// sharePayloadNames returns node tags present in the Open-Box share that feeds
+// phones. Pools must only pick from this set: a pool member absent from the
+// share makes the mobile subscription fail closed (502) instead of degrading.
+func (m *Manager) sharePayloadNames() map[string]bool {
+	out := map[string]bool{}
+	if !hierarchyEnabled() {
+		return nil
+	}
+	token := strings.TrimSpace(os.Getenv("GOVERNANCE_SHARE_TOKEN"))
+	if token == "" {
+		return nil
+	}
+	raw, err := m.client.getRaw(context.Background(), "/sub/"+token)
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	if list, ok := raw["outbounds"].([]any); ok {
+		for _, item := range list {
+			if ob, ok := item.(map[string]any); ok {
+				if tag := strings.TrimSpace(fmt.Sprint(ob["tag"])); tag != "" {
+					out[tag] = true
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func legacyAdaptiveCandidateLimitUnused(m *Manager, sourceGroup string, fallback int) int {
 	name := "Steward-" + sourceGroup
 	for _, g := range m.groups {
 		if g.Name != name {
