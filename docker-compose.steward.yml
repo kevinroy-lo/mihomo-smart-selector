@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: node-steward:hierarchy2-20261210
+    image: node-steward:flat-all-20261211
     container_name: node-steward
     restart: unless-stopped
     command: ["-config", "/app/config.yaml"]

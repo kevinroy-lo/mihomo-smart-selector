@@ -44,12 +44,29 @@ func reconcileHierarchy(groups []any) []any {
 		}
 	}
 	out = append(out, selectorGroup("steward-ai-general", aiPool, ai))
-	all := []string{aiPool}
-	for n := range names {
-		all = append(all, n)
+	all := map[string]bool{}
+	for _, item := range out {
+		g, ok := item.(map[string]any)
+		if !ok || !names[fmt.Sprint(g["name"])] {
+			continue
+		}
+		for _, member := range groupMembers(g["members"]) {
+			// Managed regional pools contain leaf node names only. Refuse
+			// to turn a nested group into a candidate of the global test.
+			if !strings.HasPrefix(member, "Steward-") {
+				all[member] = true
+			}
+		}
 	}
-	sort.Strings(all[1:])
-	return append(out, selectorGroup("steward-all-auto", allPool, all))
+	members := make([]string, 0, len(all))
+	for n := range all {
+		members = append(members, n)
+	}
+	sort.Strings(members)
+	g := selectorGroup("steward-all-auto", allPool, members)
+	g["type"], g["interval"], g["tolerance"] = "urltest", "600s", 100
+	g["testUrl"], g["expectedStatus"] = "http://www.gstatic.com/generate_204", ""
+	return append(out, g)
 }
 
 func (m *Manager) managedLeavesLocked(name string, visiting map[string]bool) []string {
@@ -78,6 +95,22 @@ func (m *Manager) managedLeavesLocked(name string, visiting map[string]bool) []s
 		}
 	}
 	return out
+}
+
+func groupMembers(value any) []string {
+	switch v := value.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, member := range v {
+			if n, ok := member.(string); ok && n != "" {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func selectorGroup(id, name string, members []string) map[string]any {

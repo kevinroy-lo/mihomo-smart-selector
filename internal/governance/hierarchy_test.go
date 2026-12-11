@@ -6,7 +6,7 @@ func TestManagedHierarchy(t *testing.T) {
 	t.Setenv("GOVERNANCE_HIERARCHY", "true")
 	var groups []any
 	for _, n := range []string{"native", "Steward-日本-自动", "Steward-新加坡-自动", "Steward-美国-自动", "Steward-香港-自动", "Steward-韩国-自动", "Steward-AI-欧洲", allPool} {
-		groups = append(groups, map[string]any{"name": n, "enabled": true})
+		groups = append(groups, map[string]any{"name": n, "enabled": true, "members": []any{"node-" + n, "shared"}})
 	}
 	got := reconcileHierarchy(groups)
 	seen := map[string]map[string]any{}
@@ -22,6 +22,14 @@ func TestManagedHierarchy(t *testing.T) {
 	}
 	if len(seen[aiPool]["members"].([]any)) != 3 || len(seen[allPool]["members"].([]any)) != 5 {
 		t.Fatal("incomplete hierarchy")
+	}
+	if seen[allPool]["type"] != "urltest" || seen[allPool]["interval"] != "600s" {
+		t.Fatal("global pool is not automatic")
+	}
+	for _, n := range groupMembers(seen[allPool]["members"]) {
+		if n == aiPool || seen[n] != nil {
+			t.Fatal("global pool contains child group", n)
+		}
 	}
 	m := &Manager{}
 	if m.candidateLimitForLocked("日本-自动", 6) != 6 {
