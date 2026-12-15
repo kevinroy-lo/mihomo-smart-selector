@@ -25,3 +25,13 @@ web/node_modules/
 .impeccable/live/cache/
 .impeccable/live/manual-edit-apply-transaction.json
 .alma-snapshots
+
+# Steward runtime data and local backups
+/.env
+/config.steward.yaml.bak*
+/docker-compose.steward.yml.bak*
+/feed/
+/private/
+/publisher/__pycache__/
+/publisher/*.pyc
+/steward-static

@@ -9,6 +9,20 @@ import (
 	"time"
 )
 
+func (m *Manager) serviceRequirementSatisfied(rec *NodeRecord, pool string) bool {
+	required := m.settings.RequiredServices[pool]
+	if len(required) == 0 {
+		return true
+	}
+	for _, name := range required {
+		ev, ok := rec.Services[name]
+		if !ok || ev.LastSuccess == nil || time.Since(*ev.LastSuccess) > freshWindow || ev.ConsecutiveFailures >= 2 {
+			return false
+		}
+	}
+	return true
+}
+
 // recommendPoliciesLocked derives per-group shortlists from fresh evidence.
 // Nothing here is applied to the panel; the list is a reviewable recommendation.
 func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
@@ -88,6 +102,9 @@ func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
 		perSub := map[string]int{}
 		providers := map[string]bool{}
 		for _, rec := range candidates {
+			if !m.serviceRequirementSatisfied(rec, g.Name) {
+				continue
+			}
 			if rec.Status != "healthy" || rec.LastSuccess == nil || now.Sub(*rec.LastSuccess) > freshWindow {
 				continue
 			}
@@ -109,7 +126,7 @@ func (m *Manager) recommendPoliciesLocked(now time.Time) []Policy {
 				if len(p.Members) >= plimit {
 					break
 				}
-				if chosen[rec.Name] || rec.Status != "healthy" || rec.LastSuccess == nil || now.Sub(*rec.LastSuccess) > freshWindow {
+				if chosen[rec.Name] || !m.serviceRequirementSatisfied(rec, g.Name) || rec.Status != "healthy" || rec.LastSuccess == nil || now.Sub(*rec.LastSuccess) > freshWindow {
 					continue
 				}
 				p.Members = append(p.Members, rec.Name)
@@ -266,6 +283,25 @@ func (m *Manager) saveSettings(next Settings) (Settings, error) {
 	}
 	if next.ProbeTimeoutMS < 2000 || next.ProbeTimeoutMS > 15000 {
 		return Settings{}, errString("探测超时必须在 2000–15000 毫秒之间")
+	}
+	if next.ServiceProbeIntervalSeconds < 300 || next.ServiceProbeIntervalSeconds > 86400 {
+		return Settings{}, errString("业务探测间隔必须在 300–86400 秒之间")
+	}
+	if len(next.ServiceProbes) > 16 {
+		return Settings{}, errString("业务探测目标最多 16 个")
+	}
+	seen := map[string]bool{}
+	for _, probe := range next.ServiceProbes {
+		if strings.TrimSpace(probe.Name) == "" || len(probe.Name) > 64 || strings.TrimSpace(probe.URL) == "" || len(probe.URL) > 512 {
+			return Settings{}, errString("业务探测名称或 URL 无效")
+		}
+		if probe.ExpectedStatus != 0 && (probe.ExpectedStatus < 200 || probe.ExpectedStatus > 599) {
+			return Settings{}, errString("业务探测 HTTP 状态码必须在 200–599 之间")
+		}
+		if seen[probe.Name] {
+			return Settings{}, errString("业务探测名称不能重复")
+		}
+		seen[probe.Name] = true
 	}
 	m.settings = next
 	if !next.Enabled {

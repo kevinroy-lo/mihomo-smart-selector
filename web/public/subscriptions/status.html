@@ -1,0 +1,8 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>订阅状态 · Node Steward</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f2;--panel:white;--text:#19211d;--line:#cdd3cc;--brand:#117a52;--muted:#55605a}
+@media(prefers-color-scheme:dark){:root{--bg:#0b0e10;--panel:#131719;--text:#eef1f2;--line:#394146;--brand:#74bfa1;--muted:#acb6bd}}
+body{max-width:680px;margin:5vh auto;padding:0 18px;color:var(--text);background:var(--bg);font:16px/1.6 system-ui;font-variant-numeric:tabular-nums}a,strong{color:var(--brand)}h1{font-size:24px}section{padding:20px;border-radius:18px;background:var(--panel);border:1px solid var(--line)}p{color:var(--muted)}form,li{display:flex;align-items:center;gap:8px;justify-content:space-between}input,button{font:inherit;min-height:44px;border-radius:10px;padding:0 12px;border:1px solid var(--line)}input{min-width:0;flex:1}button{background:var(--text);color:var(--panel);cursor:pointer}ul{padding:0}li{border-top:1px solid var(--line);min-height:44px}code{overflow-wrap:anywhere}
+</style><a href="/">← Node Steward</a>　<a href="manage.html">订阅管理 · 添加订阅</a><h1>订阅状态</h1><p>每端只添加一条节点订阅。AI 通用、YouTube 和 Spotify 组从中自动筛选，组间可共用节点。</p>
+<section><form><input aria-label="管理令牌" placeholder="管理令牌（如已启用）" type="password" autocomplete="off"><button>刷新</button></form><p role="status"></p><ul></ul></section>
+<p>AI 通用要求 ChatGPT、Gemini 和 Claude 探测都通过。探测仅反映网络可达性。</p><details><summary>订阅路径说明</summary><p>OpenBox · YAML<br><code>/sub/v1/openbox/〈路由密钥〉</code></p><p>Shadowrocket · Base64<br><code>/sub/v1/sr/〈手机密钥〉</code></p>业务分组由 OpenBox 动态组和小火箭策略配置识别。两端分别使用独立密钥，请勿填入管理令牌。</details><script src="status.js"></script></html>

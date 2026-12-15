@@ -8,3 +8,9 @@ data
 .hermes-plans
 *.db
 state.json
+.git
+.env
+*.bak*
+feed
+private
+publisher/__pycache__

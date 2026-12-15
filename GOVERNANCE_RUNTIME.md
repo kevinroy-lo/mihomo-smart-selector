@@ -1,8 +1,30 @@
 # Runtime layout and controlled handover
 
+## Node Steward build and subscription service
+
+Use this repository's `node-steward` branch. The Vue application lives in `web/`. Vite writes the tracked Go embed tree in `internal/api/static/`. Commit regenerated assets alongside changes in `web/`. The API and download handler live in `internal/api/` and `internal/feed/`. The separate Python service lives in `publisher/`.
+
+Build from the repository root with Go 1.27.4, Node 22.23.1, the pnpm version specified in `web/package.json`, Python 3.11 and PyYAML. Use a resource-limited build environment on shared hosts. Set `STEWARD_CORE` to the absolute path to a compatible Mihomo executable for the integration tests.
+
+```sh
+(cd web && pnpm install --frozen-lockfile && node build/test.mjs && ./node_modules/.bin/vue-tsc --noEmit && ./node_modules/.bin/vite build)
+export CGO_ENABLED=0 GOMAXPROCS=1
+go build -p 1 -buildvcs=false -trimpath -ldflags '-s -w' -o bin/node-steward ./cmd/mihomo-smart-selector
+go test -p 1 ./...
+python3 -B -m unittest discover -s publisher -p 'test_*.py'
+```
+
+The NAS Compose file uses external paths under `/vol1/1000/Docker/node-steward`. Building does not deploy. The panel mounts `bin/node-steward`. The feed service mounts `feed/publisher/` containing `worker.py`, `pools.py` and `subgate_codec.py` from `publisher/`. Keep configuration, source links, feed keys, snapshots and state outside Git. The panel reads `/feed` and writes only `/feed/managed`. Preserve `managed/sources.json`, `openbox.key` and `sr.key` on upgrades.
+
+Provision `config/node-steward.env` and `config/governance-share.env` privately before validating `docker compose -p node-steward -f docker-compose.steward.yml config --quiet`. The latter supplies `GOVERNANCE_SHARE_TOKEN` and should be readable only by the Compose operator. Never commit the expanded configuration.
+
+The standalone publisher includes a codec adapted from `subweb/deploy/gateway/app.py` (source SHA-256 prefix `81c1e3ad6028`). See `publisher/COPYING` for the GPLv3 terms for the publisher. The Go and Vue application retains its existing license.
+
+## Governance configuration
+
 Environment (only these values are read by the governance package):
 
-- `OPENBOX_BASE_URL` — exact panel origin, normally `http://192.168.1.52:3036`
+- `OPENBOX_BASE_URL` — exact panel origin, normally `http://iStoreOS:3036`（iStore WAN 是光猫 DHCP，IP 会漂，用主机名）
 - `OPENBOX_PASSWORD_FILE` — file containing the panel password, mounted read-only, mode 600
 - `GOVERNANCE_DATA_DIR` — persistent state directory on `/vol1/1000/Docker/node-steward/state`
 - `GOVERNANCE_BIND` — loopback listen address for the standalone governance service (optional when embedded)

@@ -84,11 +84,27 @@ func (f *fakePanel) handler(t *testing.T) http.HandlerFunc {
 		case r.URL.Path == "/api/openbox/profile":
 			_ = json.NewEncoder(w).Encode(map[string]any{"profile": f.profile})
 		case r.URL.Path == "/api/openbox/groups":
-			_ = json.NewEncoder(w).Encode(f.groups)
+			if f.putGroups != nil {
+				raw, _ := json.Marshal(f.groups)
+				var out map[string]any
+				_ = json.Unmarshal(raw, &out)
+				out["groups"] = f.putGroups["groups"]
+				_ = json.NewEncoder(w).Encode(out)
+			} else {
+				_ = json.NewEncoder(w).Encode(f.groups)
+			}
 		case r.URL.Path == "/api/openbox/subscriptions":
 			_ = json.NewEncoder(w).Encode(map[string]any{"subscriptions": f.subs})
 		case r.URL.Path == "/api/openbox/latency-history":
 			_ = json.NewEncoder(w).Encode(map[string]any{"history": f.latency})
+		case r.URL.Path == "/api/controller/proxies":
+			proxies := map[string]any{}
+			for _, n := range f.groups.AvailableNodes {
+				h := f.latency[n.Name]
+				alive := len(h) > 0 && h[len(h)-1].Delay > 0
+				proxies[n.Name] = map[string]any{"alive": alive, "history": h}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"proxies": proxies})
 		case r.URL.Path == "/api/controller/openbox/probes":
 			_ = json.NewEncoder(w).Encode(probeStats{Background: 2, Running: 1, Limit: 4})
 		case strings.HasPrefix(r.URL.Path, "/api/openbox/node-info/"):
@@ -113,16 +129,29 @@ func (f *fakePanel) handler(t *testing.T) http.HandlerFunc {
 	}
 }
 
+// Exercise the HTTP client and the fake handler without opening any sockets.
+type panelTransport struct{ http.Handler }
+
+func (p panelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		defer req.Body.Close()
+	}
+	if err := req.Context().Err(); err != nil {
+		return nil, err
+	}
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, req)
+	return rec.Result(), nil
+}
+
 func newTestManager(t *testing.T, f *fakePanel) *Manager {
 	t.Helper()
-	srv := httptest.NewServer(f.handler(t))
-	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	pw := filepath.Join(dir, "pw")
 	if err := os.WriteFile(pw, []byte("secret\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("OPENBOX_BASE_URL", srv.URL)
+	t.Setenv("OPENBOX_BASE_URL", "http://panel.invalid")
 	t.Setenv("OPENBOX_PASSWORD_FILE", pw)
 	t.Setenv("GOVERNANCE_DATA_DIR", filepath.Join(dir, "state"))
 	m, err := NewFromEnv()
@@ -132,6 +161,7 @@ func newTestManager(t *testing.T, f *fakePanel) *Manager {
 	if m == nil {
 		t.Fatal("manager disabled despite configuration")
 	}
+	m.client.http.Transport = panelTransport{f.handler(t)}
 	t.Cleanup(func() { _ = m.Close() })
 	return m
 }
@@ -247,6 +277,31 @@ func TestCandidateProbeBackoffBudgetAndPause(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if f.delays.Load() != before {
 		t.Fatal("paused manager must not probe")
+	}
+}
+
+func TestOptionalServiceEvidenceAndRequiredPool(t *testing.T) {
+	f := &fakePanel{groups: groupFixture("A | 美国-01")}
+	m := newTestManager(t, f)
+	m.settings.ServiceProbes = []ServiceProbe{{Name: "youtube", URL: "https://www.youtube.com/generate_204"}}
+	m.settings.RequiredServices = map[string][]string{"美国-自动": {"youtube"}}
+	m.reconcile(context.Background())
+	m.maybeProbe(context.Background())
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := m.Snapshot()
+		if len(snap.Nodes) == 1 && snap.Nodes[0].Services["youtube"].Status == "healthy" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	snap := m.Snapshot()
+	if snap.Nodes[0].Services["youtube"].Status != "healthy" {
+		t.Fatalf("service evidence missing: %+v", snap.Nodes[0])
+	}
+	m.reconcile(context.Background())
+	if len(m.Snapshot().Policies) != 1 || len(m.Snapshot().Policies[0].Members) != 1 {
+		t.Fatalf("required service should keep the verified node: %+v", m.Snapshot().Policies)
 	}
 }
 

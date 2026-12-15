@@ -15,6 +15,7 @@ import {
   ExternalLink,
   Globe,
   ShieldCheck,
+  Rss,
 } from '@lucide/vue'
 import { useApplication } from './app/useApplication'
 import ScanWorkbench from './features/scan/ScanWorkbench.vue'
@@ -25,6 +26,7 @@ import AsyncPanel from './shared/components/AsyncPanel.vue'
 import { provideUnsavedChanges } from './app/unsavedChanges'
 import ProjectVersion from './shared/components/ProjectVersion.vue'
 const panels = {
+  subscriptions: () => import('./features/subscriptions/SubscriptionPage.vue'),
   governance: () => import('./features/governance/GovernancePage.vue'),
   nodes: () => import('./features/node-catalog/NodeCatalog.vue'),
   history: () => import('./features/history/SwitchHistory.vue'),
@@ -63,10 +65,17 @@ const { palette, mode: appearanceMode, theme, toggleTheme } = useAppearance()
 const workspace = useTemplateRef<HTMLElement>('workspace')
 const navigation = [
   {
+    id: 'subscriptions',
+    label: '订阅管理',
+    shortLabel: '订阅',
+    description: '添加上游链接，自动筛选节点并分发给 OpenBox 和小火箭',
+    icon: Rss,
+  },
+  {
     id: 'governance',
     label: '节点治理',
     shortLabel: '治理',
-    description: '持续发现订阅、验证节点健康，维护有据可查的候选推荐',
+    description: '查看节点池健康状态与自动调整记录',
     icon: ShieldCheck,
   },
   {
@@ -112,8 +121,12 @@ const navigation = [
     icon: Settings,
   },
 ] as const
-const primaryNav = navigation.filter((item) => ['governance', 'monitor', 'nodes'].includes(item.id))
-const advancedNav = navigation.filter((item) => !['governance', 'monitor', 'nodes'].includes(item.id))
+const primaryNav = navigation.filter((item) =>
+  ['subscriptions', 'governance', 'monitor', 'nodes'].includes(item.id),
+)
+const advancedNav = navigation.filter(
+  (item) => !['subscriptions', 'governance', 'monitor', 'nodes'].includes(item.id),
+)
 const currentPage = computed(
   () => navigation.find((item) => item.id === page.value) || navigation[0],
 )
@@ -126,10 +139,13 @@ const currentPage = computed(
   >
     <form @submit.prevent="unlock">
       <LanguageSelect />
-      <h1>Node Steward</h1>
-      <p>Mihomo · Open-Box</p>
-      <p>{{ t('输入局域网访问 token。') }}</p>
-      <p>{{ t('Token 保存在本机浏览器，刷新后无需重新输入。') }}</p>
+      <Network
+        class="mark"
+        aria-hidden="true"
+      /><h1>Node Steward</h1>
+      <p>订阅与节点管理</p>
+
+      <p>{{ t('令牌保存在当前浏览器，请在可信设备上登录。') }}</p>
       <p
         v-if="authFailed"
         class="access-error"
@@ -138,7 +154,7 @@ const currentPage = computed(
         {{ t('Token 无效或已变更，请重新输入。') }}
       </p>
       <label
-        >LAN token<input
+        >管理令牌<input
           v-model="token"
           name="access-token"
           type="password"
@@ -149,7 +165,7 @@ const currentPage = computed(
         class="access-submit"
         :disabled="!token.trim()"
       >
-        {{ t('安全连接') }}
+        {{ t('登录') }}
       </button>
     </form>
   </main>
@@ -166,15 +182,16 @@ const currentPage = computed(
     >
     <aside>
       <div
-        class="brand"
+        class="brand console-brand"
         translate="no"
         ><Network
           :size="32"
           :stroke-width="1.6"
           aria-hidden="true"
-        /><div>Node Steward <small>Mihomo · Open-Box</small></div></div
+        /><div>Node Steward <small>节点与订阅管理</small></div></div
       >
-      <nav :aria-label="t('主导航')">
+      <nav :aria-label="t('主导航')"
+        ><span class="section-label">工作区</span>
         <button
           v-for="item in primaryNav"
           :key="item.id"
@@ -190,9 +207,11 @@ const currentPage = computed(
         >
         <details
           class="advanced-navigation"
-          :open="page !== 'governance' || undefined"
+          :open="advancedNav.some((item) => item.id === page)"
         >
-          <summary>高级工具</summary>
+          <summary
+            ><span class="nav-full">高级工具</span><span class="nav-short">更多</span></summary
+          >
           <div class="advanced-navigation-items">
             <button
               v-for="item in advancedNav"
@@ -206,6 +225,12 @@ const currentPage = computed(
                 aria-hidden="true"
               /><span class="nav-full">{{ t(item.label) }}</span
               ><span class="nav-short">{{ t(item.shortLabel) }}</span></button
+            >
+            <button
+              class="mobile-exit"
+              type="button"
+              @click="signOut"
+              >退出登录</button
             >
           </div>
         </details>
@@ -255,19 +280,26 @@ const currentPage = computed(
       tabindex="-1"
     >
       <header>
-        <div>
-          <h1>{{
-            page === 'connectivity' ? t('服务连通性测试') : translateMessage(currentPage.label)
-          }}</h1>
-          <p class="page-description"
-            >{{ translateMessage(currentPage.description)
-            }}<span
-              v-if="health?.mihomo_version === 'dev-mock'"
-              class="fixture-label"
-              >{{ t('示例数据') }}</span
-            ></p
-          >
-        </div>
+        <div class="page-heading"
+          ><span class="page-symbol"
+            ><component
+              :is="currentPage.icon"
+              :size="22"
+              aria-hidden="true" /></span
+          ><div>
+            <h1>{{
+              page === 'connectivity' ? t('服务连通性测试') : translateMessage(currentPage.label)
+            }}</h1>
+            <p class="page-description"
+              >{{ translateMessage(currentPage.description)
+              }}<span
+                v-if="health?.mihomo_version === 'dev-mock'"
+                class="fixture-label"
+                >{{ t('示例数据') }}</span
+              ></p
+            >
+          </div></div
+        >
         <div class="header-actions"
           ><LanguageSelect /><button
             class="theme"
@@ -302,7 +334,12 @@ const currentPage = computed(
       >
 
       <AsyncPanel
-        v-if="page === 'governance'"
+        v-if="page === 'subscriptions'"
+        key="subscriptions"
+        :loader="panels.subscriptions"
+      />
+      <AsyncPanel
+        v-else-if="page === 'governance'"
         key="governance"
         :loader="panels.governance"
       />
@@ -412,6 +449,8 @@ const currentPage = computed(
   display: grid;
   gap: 2px;
   margin-top: 8px;
+  width: 100%;
+  min-width: 0;
 }
 .advanced-navigation > summary {
   display: flex;
@@ -427,6 +466,8 @@ const currentPage = computed(
   list-style: none;
   cursor: pointer;
   user-select: none;
+  width: 100%;
+  min-width: 0;
 }
 .advanced-navigation > summary::-webkit-details-marker {
   display: none;
@@ -451,13 +492,17 @@ const currentPage = computed(
 .advanced-navigation-items {
   display: grid;
   gap: 2px;
+  width: 100%;
+  min-width: 0;
 }
 .advanced-navigation-items button {
   min-height: 38px;
+  width: 100%;
+  min-width: 0;
 }
 @media (max-width: 760px) {
   .shell > aside > nav {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(48px, 0.84fr);
     align-items: start;
     gap: 4px;
   }
@@ -466,6 +511,7 @@ const currentPage = computed(
   }
   .advanced-navigation {
     margin-top: 0;
+    grid-column: 1 / -1;
   }
   .advanced-navigation > summary {
     justify-content: center;
@@ -480,11 +526,9 @@ const currentPage = computed(
   .advanced-navigation > summary::after {
     margin-left: 0;
   }
-  .advanced-navigation[open] {
-    grid-column: 1 / -1;
-  }
+
   .advanced-navigation-items {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 4px;
     padding-top: 4px;
   }

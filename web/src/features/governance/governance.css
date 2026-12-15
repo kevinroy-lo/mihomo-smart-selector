@@ -32,12 +32,14 @@
 /* Controls ------------------------------------------------------------------ */
 .governance :deep(.gov-panel) {
   min-width: 0;
-  padding: 16px 18px;
+  padding: 18px 20px;
   border: 1px solid var(--line);
   border-radius: var(--gov-radius);
   background: var(--surface);
-  box-shadow: 0 1px 2px rgba(17, 32, 25, 0.05);
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  box-shadow: var(--shadow-soft);
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
 }
 .governance :deep(.gov-panel:hover) {
   border-color: var(--control-border);
@@ -188,11 +190,12 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 16px;
-  min-height: 56px;
-  padding: 8px 8px 8px 16px;
+  min-height: 60px;
+  padding: 9px 10px 9px 18px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface);
+  box-shadow: var(--shadow-soft);
 }
 .gov-status-main {
   display: flex;
@@ -245,12 +248,13 @@
 .gov-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
 }
 .gov-summary .gov-panel {
   display: flex;
   flex-direction: column;
-  padding: 13px 16px 14px;
+  min-height: 126px;
+  padding: 16px 18px;
 }
 .gov-summary h2 {
   font-size: 12px;
@@ -260,11 +264,11 @@
 }
 .gov-summary-number {
   display: block;
-  margin: 4px 0 0;
-  font-size: 30px;
-  font-weight: 600;
-  line-height: 1.15;
-  letter-spacing: -0.8px;
+  margin: 8px 0 0;
+  font-size: 32px;
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -1px;
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }

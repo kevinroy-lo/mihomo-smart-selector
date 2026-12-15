@@ -25,7 +25,7 @@ export type DiscoveryScope = 'scan' | 'nodes' | 'connectivity' | 'metadata' | 'h
 
 export function discoveryScope(page: string, periodic = false): DiscoveryScope {
   if (page === 'scan' || page === 'nodes' || page === 'connectivity') return page
-  if (periodic) return 'health'
+  if (page === 'subscriptions' || periodic) return 'health'
   return page === 'history' ? 'history' : 'metadata'
 }
 

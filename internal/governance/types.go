@@ -4,13 +4,35 @@ import "time"
 
 // Settings are the only operator-tunable knobs. Verification budget is a real
 // rolling count; raising it raises pressure on the panel's probe queue.
+type ServiceProbe struct {
+	Name           string   `json:"name"`
+	URL            string   `json:"url"`
+	ExpectedStatus int      `json:"expected_status,omitempty"`
+	Pools          []string `json:"pools,omitempty"`
+}
+
+type ServiceEvidence struct {
+	Status              string     `json:"status"`
+	DelayMS             int        `json:"delay_ms,omitempty"`
+	Successes           int        `json:"successes,omitempty"`
+	Failures            int        `json:"failures,omitempty"`
+	ConsecutiveFailures int        `json:"consecutive_failures,omitempty"`
+	LastProbe           *time.Time `json:"last_probe,omitempty"`
+	LastSuccess         *time.Time `json:"last_success,omitempty"`
+	CooldownUntil       *time.Time `json:"cooldown_until,omitempty"`
+	LastReason          string     `json:"last_reason,omitempty"`
+}
+
 type Settings struct {
-	Enabled           bool `json:"enabled"`
-	DiscoverySeconds  int  `json:"discovery_seconds"`
-	RequestsPerMinute int  `json:"requests_per_minute"`
-	MaxInflight       int  `json:"max_inflight"`
-	CandidateLimit    int  `json:"candidate_limit"`
-	ProbeTimeoutMS    int  `json:"probe_timeout_ms"`
+	Enabled                     bool                `json:"enabled"`
+	DiscoverySeconds            int                 `json:"discovery_seconds"`
+	RequestsPerMinute           int                 `json:"requests_per_minute"`
+	MaxInflight                 int                 `json:"max_inflight"`
+	CandidateLimit              int                 `json:"candidate_limit"`
+	ProbeTimeoutMS              int                 `json:"probe_timeout_ms"`
+	ServiceProbeIntervalSeconds int                 `json:"service_probe_interval_seconds,omitempty"`
+	ServiceProbes               []ServiceProbe      `json:"service_probes,omitempty"`
+	RequiredServices            map[string][]string `json:"required_services,omitempty"`
 }
 
 func DefaultSettings() Settings {
@@ -39,6 +61,10 @@ func (s Settings) normalized() (Settings, bool) {
 		s.ProbeTimeoutMS = 5000
 		changed = true
 	}
+	if s.ServiceProbeIntervalSeconds == 0 {
+		s.ServiceProbeIntervalSeconds = 900
+		changed = true
+	}
 	return s, changed
 }
 
@@ -46,27 +72,28 @@ func (s Settings) normalized() (Settings, bool) {
 // the subscription id and node name; config_digest from node-info is compared
 // whenever a node is re-verified so a changed endpoint cannot inherit a pass.
 type NodeRecord struct {
-	ID              string     `json:"id"`
-	Name            string     `json:"name"`
-	SubscriptionID  string     `json:"subscription_id"`
-	Subscription    string     `json:"subscription"`
-	Region          string     `json:"region"`
-	Protocol        string     `json:"protocol,omitempty"`
-	ConfigDigest    string     `json:"config_digest,omitempty"`
-	Status          string     `json:"status"`
-	DelayMS         int        `json:"delay_ms"`
-	Successes       int        `json:"successes"`
-	Failures        int        `json:"failures"`
-	Consecutive     int        `json:"consecutive_failures"`
-	LastProbe       *time.Time `json:"last_probe,omitempty"`
-	LastSuccess     *time.Time `json:"last_success,omitempty"`
-	NextProbe       *time.Time `json:"next_probe,omitempty"`
-	FirstSeen       *time.Time `json:"first_seen,omitempty"`
-	RemovedAt       *time.Time `json:"-"`
-	Source          string     `json:"source,omitempty"`
-	LastReason      string     `json:"last_reason,omitempty"`
-	Manual          bool       `json:"manual,omitempty"`
-	SubscriptionIdx int        `json:"-"`
+	ID              string                     `json:"id"`
+	Name            string                     `json:"name"`
+	SubscriptionID  string                     `json:"subscription_id"`
+	Subscription    string                     `json:"subscription"`
+	Region          string                     `json:"region"`
+	Protocol        string                     `json:"protocol,omitempty"`
+	ConfigDigest    string                     `json:"config_digest,omitempty"`
+	Status          string                     `json:"status"`
+	DelayMS         int                        `json:"delay_ms"`
+	Successes       int                        `json:"successes"`
+	Failures        int                        `json:"failures"`
+	Consecutive     int                        `json:"consecutive_failures"`
+	LastProbe       *time.Time                 `json:"last_probe,omitempty"`
+	LastSuccess     *time.Time                 `json:"last_success,omitempty"`
+	NextProbe       *time.Time                 `json:"next_probe,omitempty"`
+	FirstSeen       *time.Time                 `json:"first_seen,omitempty"`
+	RemovedAt       *time.Time                 `json:"-"`
+	Source          string                     `json:"source,omitempty"`
+	LastReason      string                     `json:"last_reason,omitempty"`
+	Services        map[string]ServiceEvidence `json:"services,omitempty"`
+	Manual          bool                       `json:"manual,omitempty"`
+	SubscriptionIdx int                        `json:"-"`
 }
 
 // PolicySource is a durable definition of a recommendation source (region +
@@ -187,6 +214,8 @@ type Snapshot struct {
 // persisted is the on-disk state. It never contains subscription URLs, node
 // endpoints, cookies or the panel password.
 type persisted struct {
+	NextApplyAt   *time.Time             `json:"next_apply_at,omitempty"`
+	ApplyPending  map[string]bool        `json:"apply_pending,omitempty"`
 	Version       int                    `json:"version"`
 	Settings      Settings               `json:"settings"`
 	UpdatedAt     *time.Time             `json:"updated_at,omitempty"`

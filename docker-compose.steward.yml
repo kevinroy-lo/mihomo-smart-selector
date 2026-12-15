@@ -9,9 +9,10 @@ services:
     command: ["-config", "/app/config.yaml"]
     env_file:
       - /vol1/1000/Docker/node-steward/config/node-steward.env
+      - /vol1/1000/Docker/node-steward/config/governance-share.env
     environment:
       TZ: Asia/Shanghai
-      OPENBOX_BASE_URL: http://192.168.1.52:3036
+      OPENBOX_BASE_URL: http://iStoreOS:3036
       OPENBOX_PASSWORD_FILE: /run/secrets/openbox_password
       OPENBOX_ALLOW_CONTROLLER_WRITE: "false"
       GOVERNANCE_DATA_DIR: /data/governance
@@ -25,12 +26,16 @@ services:
       GOVERNANCE_AUTO_DISABLE_RECHECK_HOURS: "72"
       GOVERNANCE_HIERARCHY: "true"
       GOVERNANCE_MOBILE_RESERVE: "0"
-      GOVERNANCE_SHARE_TOKEN: "1fde95a3d3abb1b84b0706fdcab80ba487baeb898b04ab96"
       GOVERNANCE_SOURCES: "美国-自动,香港-自动,日本-自动,新加坡-自动"
+      STEWARD_FEED_DIR: /feed
     volumes:
       - /vol1/1000/Docker/node-steward/state:/data
+      - /vol1/1000/Docker/node-steward/feed:/feed:ro
+      - /vol1/1000/Docker/node-steward/feed/managed:/feed/managed:rw
       - /vol1/1000/Docker/node-steward/config/config.steward.yaml:/app/config.yaml:ro
       - /vol1/1000/Docker/node-steward/private/openbox-password:/run/secrets/openbox_password:ro
+      # 面板 apply 实测 40s+，镜像内二进制原来只有 15s 超时；用宿主卷覆盖（基础镜像拉不动时的唯一可行路径）
+      - /vol1/1000/Docker/node-steward/bin/node-steward:/app/node-steward:ro
     ports:
       - "192.168.1.100:8090:8090"
       - "100.92.203.119:8090:8090"
@@ -51,6 +56,44 @@ services:
       timeout: 6s
       retries: 3
       start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  node-steward-feed:
+    image: python:3.11-slim
+    container_name: node-steward-feed
+    restart: unless-stopped
+    user: "10001:10001"
+    working_dir: /app
+    command: ["python3", "-B", "/app/publisher/worker.py"]
+    environment:
+      TZ: Asia/Shanghai
+      STEWARD_FEED_DIR: /feed
+      STEWARD_CORE: /usr/local/bin/mihomo
+      STEWARD_PROBE_BUDGET: "24"
+      STEWARD_PROBE_WORKERS: "4"
+      PYTHONPATH: /libext
+      PYTHONDONTWRITEBYTECODE: "1"
+      TMPDIR: /tmp
+    volumes:
+      - /vol1/1000/Docker/node-steward/feed:/feed:rw
+      - /vol1/1000/Docker/node-steward/feed/publisher:/app/publisher:ro
+      - /vol1/1000/Docker/node-steward/bin/mihomo:/usr/local/bin/mihomo:ro
+      - /usr/lib/python3/dist-packages/yaml:/libext/yaml:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    memswap_limit: 384m
+    cpus: 0.5
+    pids_limit: 128
     logging:
       driver: json-file
       options:

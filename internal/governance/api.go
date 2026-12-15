@@ -51,12 +51,15 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var body struct {
-			Enabled           *bool `json:"enabled"`
-			DiscoverySeconds  *int  `json:"discovery_seconds"`
-			RequestsPerMinute *int  `json:"requests_per_minute"`
-			MaxInflight       *int  `json:"max_inflight"`
-			CandidateLimit    *int  `json:"candidate_limit"`
-			ProbeTimeoutMS    *int  `json:"probe_timeout_ms"`
+			Enabled                     *bool               `json:"enabled"`
+			DiscoverySeconds            *int                `json:"discovery_seconds"`
+			RequestsPerMinute           *int                `json:"requests_per_minute"`
+			MaxInflight                 *int                `json:"max_inflight"`
+			CandidateLimit              *int                `json:"candidate_limit"`
+			ProbeTimeoutMS              *int                `json:"probe_timeout_ms"`
+			ServiceProbeIntervalSeconds *int                `json:"service_probe_interval_seconds"`
+			ServiceProbes               []ServiceProbe      `json:"service_probes"`
+			RequiredServices            map[string][]string `json:"required_services"`
 		}
 		if !decode(w, r, &body) {
 			return
@@ -81,6 +84,15 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.ProbeTimeoutMS != nil {
 			next.ProbeTimeoutMS = *body.ProbeTimeoutMS
+		}
+		if body.ServiceProbeIntervalSeconds != nil {
+			next.ServiceProbeIntervalSeconds = *body.ServiceProbeIntervalSeconds
+		}
+		if body.ServiceProbes != nil {
+			next.ServiceProbes = append([]ServiceProbe(nil), body.ServiceProbes...)
+		}
+		if body.RequiredServices != nil {
+			next.RequiredServices = body.RequiredServices
 		}
 		applied, err := m.saveSettings(next)
 		if err != nil {

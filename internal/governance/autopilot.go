@@ -71,8 +71,9 @@ func (m *Manager) autoApplyNeededLocked() (bool, string) {
 				if g.Name != "Steward-"+p.Name || g.Name == allPool {
 					continue
 				}
-				if len(g.Members) != len(p.Members) {
-					return true, fmt.Sprintf("%s 候选数 %d→%d", g.Name, len(g.Members), len(p.Members))
+				want := m.mergeMembers(p, g.Members, m.liveNamesLocked())
+				if !sameMemberSet(g.Members, want) {
+					return true, fmt.Sprintf("%s 成员集合已漂移（当前 %d，目标 %d）", g.Name, len(uniqueMembers(g.Members)), len(uniqueMembers(want)))
 				}
 			}
 		}
@@ -81,6 +82,36 @@ func (m *Manager) autoApplyNeededLocked() (bool, string) {
 		return true, "受管池缺失"
 	}
 	return false, ""
+}
+
+func sameMemberSet(a, b []string) bool {
+	left, right := uniqueMembers(a), uniqueMembers(b)
+	if len(left) != len(right) {
+		return false
+	}
+	seen := make(map[string]bool, len(left))
+	for _, member := range left {
+		seen[member] = true
+	}
+	for _, member := range right {
+		if !seen[member] {
+			return false
+		}
+	}
+	return true
+}
+
+func uniqueMembers(members []string) []string {
+	seen := make(map[string]bool, len(members))
+	out := make([]string, 0, len(members))
+	for _, member := range members {
+		if member == "" || seen[member] {
+			continue
+		}
+		seen[member] = true
+		out = append(out, member)
+	}
+	return out
 }
 
 // autopilot rebuilds the managed pools when they drift from the catalogue. It
@@ -105,20 +136,91 @@ func (m *Manager) autopilot(ctx context.Context) {
 	for k, v := range m.state.Bindings {
 		bindings[k] = v
 	}
-	if !need {
+	if len(bindings) == 0 {
 		m.mu.Unlock()
 		return
 	}
+	if !need {
+		reason = "周期核对面板实际成员、参数和绑定"
+	}
 	m.mu.Unlock()
 
-	res, err := m.Apply(ctx, ApplyRequest{Confirm: true, Bindings: bindings})
+	res, err := m.apply(ctx, ApplyRequest{Confirm: true, Bindings: bindings}, true)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err != nil {
-		m.nextAutoApply = now.Add(60 * time.Minute)
+		m.nextAutoApply = time.Now().UTC().Add(60 * time.Minute)
+		m.state.NextApplyAt = ptr(m.nextAutoApply)
 		m.appendEventLocked(now, "autopilot", "warn", "自动补池失败（60 分钟后再试）："+reason+"；"+err.Error(), "", "")
+		_ = m.saveLocked()
 		return
 	}
-	m.nextAutoApply = now.Add(15 * time.Minute)
-	m.appendEventLocked(now, "autopilot", "info", fmt.Sprintf("自动补池：%s（%d 组，备份 %s）", reason, len(res.Groups), res.Backup), "", "")
+	m.nextAutoApply = time.Now().UTC().Add(15 * time.Minute)
+	m.state.NextApplyAt = ptr(m.nextAutoApply)
+	m.appendEventLocked(now, "autopilot", "info", fmt.Sprintf("自动池维护：%s（%s）", reason, res.writeSummary()), "", "")
+	_ = m.saveLocked()
+}
+
+// mergePoolMembersLocked keeps a managed pool at its configured size even when a
+// region has fewer fresh candidates: recommended members win, then current
+// members the panel still offers fill the rest, capped at the policy limit.
+func (m *Manager) mergePoolMembersLocked(p Policy, current []string) []string {
+	return m.mergeMembers(p, current, nil)
+}
+
+// mergeMembers is the pure core, shared by apply (which passes the live
+// controller proxy set) and the drift check.
+func (m *Manager) mergeMembers(p Policy, current []string, live map[string]bool) []string {
+	limit := p.Limit
+	if limit <= 0 || limit > 6 {
+		limit = 6
+	}
+	out := make([]string, 0, limit)
+	seen := map[string]bool{}
+	add := func(name string) bool {
+		if name == "" || seen[name] || len(out) >= limit {
+			return false
+		}
+		seen[name] = true
+		out = append(out, name)
+		return true
+	}
+	for _, name := range p.Members {
+		add(name)
+	}
+	for _, name := range current {
+		if live != nil && !live[name] {
+			continue
+		}
+		add(name)
+	}
+	if len(out) < limit {
+		// Healthy supply in a small region can be temporarily short. Fill the
+		// remaining slots with nodes the panel still offers and that have not
+		// proven dead, so the pool keeps its size without any extra probing.
+		for _, rec := range m.state.Nodes {
+			if rec == nil || rec.Manual || rec.RemovedAt != nil || rec.Status == "removed" || rec.Status == "cooling" {
+				continue
+			}
+			if live != nil && !live[rec.Name] {
+				continue
+			}
+			if p.Region != "" && rec.Region != "" && rec.Region != p.Region {
+				continue
+			}
+			add(rec.Name)
+		}
+	}
+	return out
+}
+
+// liveNamesLocked returns node names observed in the last reconcile snapshot.
+func (m *Manager) liveNamesLocked() map[string]bool {
+	out := make(map[string]bool, len(m.nodes))
+	for id := range m.nodes {
+		if rec := m.state.Nodes[id]; rec != nil {
+			out[rec.Name] = true
+		}
+	}
+	return out
 }

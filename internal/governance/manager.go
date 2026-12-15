@@ -35,6 +35,7 @@ type Manager struct {
 	stateDir string
 	state    persisted
 
+	applyMu       sync.Mutex
 	mu            sync.Mutex
 	groups        []panelGroup
 	nodes         map[string]struct{} // ids seen in the current snapshot
@@ -49,6 +50,7 @@ type Manager struct {
 	lastLowAt     time.Time
 
 	budget        []time.Time
+	serviceBudget []time.Time
 	pending       map[string]time.Time
 	inflight      int
 	deferred      int
@@ -61,6 +63,7 @@ type Manager struct {
 	nextDemand    time.Time
 	demand        demandState
 	poolMembers   map[string]bool
+	poolNames     map[string]bool // member names, identity-independent
 	shareNames    map[string]bool
 
 	events chan struct{}
@@ -350,6 +353,7 @@ func (m *Manager) reconcile(ctx context.Context) {
 	m.groups = groups.Groups
 	m.shareNames = m.sharePayloadNames()
 	m.poolMembers = map[string]bool{}
+	m.poolNames = map[string]bool{}
 	byName := map[string]string{}
 	for id, rec := range m.state.Nodes {
 		if rec != nil {
@@ -361,6 +365,10 @@ func (m *Manager) reconcile(ctx context.Context) {
 			continue
 		}
 		for _, member := range g.Members {
+			if member == "" {
+				continue
+			}
+			m.poolNames[member] = true
 			if id, ok := byName[member]; ok {
 				m.poolMembers[id] = true
 			}
@@ -498,6 +506,9 @@ func (m *Manager) load() error {
 		p.NextEventID = 1
 	}
 	m.state = p
+	if p.NextApplyAt != nil {
+		m.nextAutoApply = *p.NextApplyAt
+	}
 	m.settings = p.Settings
 	m.updatedAt = p.UpdatedAt
 	return nil

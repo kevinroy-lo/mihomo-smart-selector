@@ -10,7 +10,9 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -105,7 +107,14 @@ func (m *Manager) maybeProbe(parent context.Context) {
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		ctx, cancel := context.WithTimeout(parent, time.Duration(m.settings.ProbeTimeoutMS+8000)*time.Millisecond)
+		// A pool node with a service probe runs two sequential panel requests;
+		// the budget must cover both or the second one is aborted by our own
+		// deadline and misread as a service failure.
+		budgetMS := m.settings.ProbeTimeoutMS + 8000
+		if len(m.settings.ServiceProbes) > 0 {
+			budgetMS += m.settings.ProbeTimeoutMS + 6000
+		}
+		ctx, cancel := context.WithTimeout(parent, time.Duration(budgetMS)*time.Millisecond)
 		defer cancel()
 		m.probeOne(ctx, id)
 	}()
@@ -137,14 +146,14 @@ func (m *Manager) pickLocked(now time.Time) (string, bool) {
 		// after 8 consecutive failures, park it for six hours unless it is a
 		// managed pool member (pools need a working member more than they need
 		// to save a probe).
-		if rec.Consecutive >= 8 && rec.LastProbe != nil && now.Sub(*rec.LastProbe) < 6*time.Hour && !m.poolMembers[id] {
+		if rec.Consecutive >= 8 && rec.LastProbe != nil && now.Sub(*rec.LastProbe) < 6*time.Hour && !m.poolMembers[id] && !m.poolNames[rec.Name] {
 			continue
 		}
 		age := 24 * time.Hour
 		if rec.LastProbe != nil {
 			age = now.Sub(*rec.LastProbe)
 		}
-		critical := m.poolMembers[id] && age >= poolFreshSLA
+		critical := (m.poolMembers[id] || m.poolNames[rec.Name]) && age >= poolFreshSLA
 		switch rec.Status {
 		case "healthy":
 			// Healthy non-pool nodes wait for the 30-minute staleness sweep.
@@ -152,7 +161,7 @@ func (m *Manager) pickLocked(now time.Time) (string, bool) {
 				continue
 			}
 		}
-		score := urgencyScore(rec, age, m.poolMembers[id], now)
+		score := urgencyScore(rec, age, m.poolMembers[id] || m.poolNames[rec.Name], now)
 		if rec.SubscriptionID == m.lastProbeSub {
 			score -= 25 // fairness: avoid probing one source back-to-back
 		}
@@ -209,6 +218,189 @@ func urgencyScore(rec *NodeRecord, age time.Duration, pool bool, now time.Time) 
 	return score
 }
 
+func (m *Manager) serviceProbeDueLocked(rec *NodeRecord, now time.Time) bool {
+	_, ok := m.nextServiceProbeLocked(rec, now)
+	return ok
+}
+
+// nextServiceProbeLocked deliberately returns one target. A baseline probe is
+// already in flight for this node; running every configured service here would
+// multiply the old budget by the number of services.
+func (m *Manager) nextServiceProbeLocked(rec *NodeRecord, now time.Time) (ServiceProbe, bool) {
+	if rec == nil || len(m.settings.ServiceProbes) == 0 {
+		return ServiceProbe{}, false
+	}
+	// Pool membership is decided by node name, not by record id: the same name
+	// can exist under an older subscription identity whose record is a
+	// tombstone, and id-based matching would silently skip those members.
+	if len(m.poolMembers) > 0 && !m.poolMembers[rec.ID] && !m.poolNames[rec.Name] {
+		return ServiceProbe{}, false
+	}
+	interval := time.Duration(m.settings.ServiceProbeIntervalSeconds) * time.Second
+	if interval <= 0 {
+		interval = 15 * time.Minute
+	}
+	due := make([]ServiceProbe, 0, len(m.settings.ServiceProbes))
+	for _, probe := range m.settings.ServiceProbes {
+		if !serviceProbeApplies(probe, rec, m.poolTagsLocked(rec)) {
+			continue
+		}
+		ev, ok := rec.Services[probe.Name]
+		if !ok || ev.LastProbe == nil || now.Sub(*ev.LastProbe) >= interval {
+			due = append(due, probe)
+		}
+	}
+	if len(due) == 0 {
+		return ServiceProbe{}, false
+	}
+	idx := (rec.Successes + rec.Failures) % len(due)
+	return due[idx], true
+}
+
+// poolTagsLocked returns the region labels a node belongs to. A node's own
+// region field is often empty in the panel catalogue, so the managed pool it
+// sits in is the reliable signal of which business probe applies.
+func (m *Manager) poolTagsLocked(rec *NodeRecord) []string {
+	tags := make([]string, 0, 3)
+	seen := map[string]bool{}
+	add := func(tag string) {
+		if tag == "" || seen[tag] {
+			return
+		}
+		seen[tag] = true
+		tags = append(tags, tag)
+	}
+	add(strings.TrimSpace(rec.Region))
+	for _, g := range m.groups {
+		if !strings.HasPrefix(g.Name, "Steward-") || g.Name == allPool {
+			continue
+		}
+		for _, member := range g.Members {
+			if member != rec.Name {
+				continue
+			}
+			region := strings.TrimSuffix(strings.TrimPrefix(g.Name, "Steward-"), "-自动")
+			add(region)
+			break
+		}
+	}
+	return tags
+}
+
+func serviceProbeApplies(probe ServiceProbe, rec *NodeRecord, tags []string) bool {
+	if len(probe.Pools) == 0 {
+		return true
+	}
+	for _, pool := range probe.Pools {
+		want := strings.TrimSpace(pool)
+		if strings.EqualFold(want, "所有") {
+			return true
+		}
+		for _, tag := range tags {
+			if strings.EqualFold(want, tag) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func serviceProbeInconclusive(err error, expectedStatus int) bool {
+	if err == nil {
+		return false
+	}
+	// A client-side deadline or transport failure means the panel never
+	// answered: it says nothing about the service, so it must never count as
+	// a service failure.
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return true
+	}
+	var panelErr *panelHTTPError
+	if errors.As(err, &panelErr) {
+		if panelErr.Status == http.StatusForbidden || panelErr.Status == http.StatusTooManyRequests {
+			return true
+		}
+		detail := strings.ToLower(panelErr.Detail)
+		if expectedStatus == http.StatusNoContent && panelErr.Status == http.StatusServiceUnavailable && strings.Contains(detail, "unexpected status") {
+			return true
+		}
+		if panelErr.Status == http.StatusServiceUnavailable &&
+			(strings.Contains(detail, "unexpected status 403") || strings.Contains(detail, "unexpected status 429")) {
+			return true
+		}
+	}
+	text := strings.ToLower(err.Error())
+	return (strings.Contains(text, "tls") && strings.Contains(text, "eof")) ||
+		strings.Contains(text, "unexpected eof") || strings.HasSuffix(text, " eof")
+}
+
+func (m *Manager) takeServiceBudgetLocked(now time.Time) bool {
+	cut := now.Add(-time.Minute)
+	kept := m.serviceBudget[:0]
+	for _, at := range m.serviceBudget {
+		if at.After(cut) {
+			kept = append(kept, at)
+		}
+	}
+	m.serviceBudget = kept
+	// Service probes reserve a slice of the existing allowance. With 24 pool
+	// members and four regional targets, a sixth is too thin to cover every
+	// region inside one cycle; a third still leaves the bulk for failover.
+	limit := m.settings.RequestsPerMinute / 3
+	if limit < 1 {
+		limit = 1
+	}
+	if len(m.serviceBudget) >= limit {
+		return false
+	}
+	// Service probes are a reserved slice of the existing budget. They never
+	// increase the configured per-minute allowance.
+	if used := m.usedBudgetLocked(now); used >= m.settings.RequestsPerMinute {
+		return false
+	}
+	m.serviceBudget = append(m.serviceBudget, now)
+	m.budget = append(m.budget, now)
+	return true
+}
+
+func (m *Manager) configuredServiceProbes() []ServiceProbe {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]ServiceProbe(nil), m.settings.ServiceProbes...)
+}
+
+func (m *Manager) runServiceProbe(ctx context.Context, name string, probe ServiceProbe, timeout int, previous ServiceEvidence) ServiceEvidence {
+	at := time.Now().UTC()
+	delay, err := m.client.delayExpected(ctx, name, probe.URL, timeout, probe.ExpectedStatus)
+	ev := previous
+	ev.LastProbe = ptr(at)
+	ev.DelayMS = delay
+	switch {
+	case err == nil && delay > 0:
+		ev.Status = "healthy"
+		ev.Successes++
+		ev.ConsecutiveFailures = 0
+		ev.LastSuccess = ptr(at)
+		ev.CooldownUntil = nil
+		ev.LastReason = ""
+	case serviceProbeInconclusive(err, probe.ExpectedStatus):
+		// A TLS EOF, panel queue error, or one 403/429 is evidence of neither
+		// service failure nor node failure. Preserve the last known success.
+		ev.Status = "unknown"
+		ev.LastReason = "业务探测结果不确定：" + err.Error()
+	default:
+		ev.Status = "cooling"
+		ev.Failures++
+		ev.ConsecutiveFailures++
+		ev.CooldownUntil = ptr(at.Add(time.Minute))
+		ev.LastReason = "业务目标未达到预期：" + err.Error()
+	}
+	return ev
+}
 func (m *Manager) probeOne(ctx context.Context, id string) {
 	m.mu.Lock()
 	rec := m.state.Nodes[id]
@@ -236,6 +428,25 @@ func (m *Manager) probeOne(ctx context.Context, id string) {
 		digest = hex.EncodeToString(sum.Sum(nil)[:8])
 	}
 	delay, err := m.client.delay(ctx, name, "https://www.gstatic.com/generate_204", timeout)
+	var serviceProbe ServiceProbe
+	serviceDue := false
+	m.mu.Lock()
+	serviceProbe, serviceDue = m.nextServiceProbeLocked(m.state.Nodes[id], time.Now().UTC())
+	if serviceDue && !m.takeServiceBudgetLocked(time.Now().UTC()) {
+		serviceDue = false
+	}
+	m.mu.Unlock()
+	var serviceEvidence *ServiceEvidence
+	if serviceDue {
+		m.mu.Lock()
+		previous := ServiceEvidence{}
+		if rec := m.state.Nodes[id]; rec != nil && rec.Services != nil {
+			previous = rec.Services[serviceProbe.Name]
+		}
+		m.mu.Unlock()
+		updated := m.runServiceProbe(ctx, name, serviceProbe, timeout, previous)
+		serviceEvidence = &updated
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -247,6 +458,12 @@ func (m *Manager) probeOne(ctx context.Context, id string) {
 	}
 	now := time.Now().UTC()
 	rec.LastProbe = ptr(now)
+	if serviceEvidence != nil {
+		if rec.Services == nil {
+			rec.Services = map[string]ServiceEvidence{}
+		}
+		rec.Services[serviceProbe.Name] = *serviceEvidence
+	}
 	if digest != "" && rec.ConfigDigest != "" && digest != rec.ConfigDigest {
 		rec.ConfigDigest = digest
 		rec.Status = "unknown"

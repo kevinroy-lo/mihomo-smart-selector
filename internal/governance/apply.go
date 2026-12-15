@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -16,10 +15,11 @@ type ApplyRequest struct {
 }
 
 type ApplyResult struct {
-	Groups   []string          `json:"groups"`
-	Bound    map[string]string `json:"bound,omitempty"`
-	Backup   string            `json:"backup"`
-	Verified bool              `json:"verified"`
+	ProfileBackup string            `json:"profile_backup,omitempty"`
+	Groups        []string          `json:"groups"`
+	Bound         map[string]string `json:"bound,omitempty"`
+	Backup        string            `json:"backup"`
+	Verified      bool              `json:"verified"`
 }
 
 func writesEnabled() bool { return strings.EqualFold(os.Getenv("GOVERNANCE_APPLY"), "true") }
@@ -43,6 +43,11 @@ func stewardID(policyID string) string {
 // previous groups and profile are snapshotted first; every other group and
 // policy field is preserved verbatim.
 func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, error) {
+	return m.apply(ctx, req, false)
+}
+func (m *Manager) apply(ctx context.Context, req ApplyRequest, automatic bool) (ApplyResult, error) {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
 	if !writesEnabled() {
 		return ApplyResult{}, errString("生产写入未启用（GOVERNANCE_APPLY!=true）")
 	}
@@ -51,7 +56,11 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 	}
 	m.mu.Lock()
 	policies := append([]Policy(nil), m.state.Policies...)
+	ready := m.settings.Enabled && m.connected && m.updatedAt != nil && time.Since(*m.updatedAt) < freshWindow
 	m.mu.Unlock()
+	if automatic && !ready {
+		return ApplyResult{}, errString("目录未就绪或治理已暂停，保留现场")
+	}
 	allow := map[string]bool{}
 	for _, name := range strings.Split(os.Getenv("GOVERNANCE_SOURCES"), ",") {
 		if name = strings.TrimSpace(name); name != "" {
@@ -81,13 +90,15 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 		return ApplyResult{}, errString("找不到可克隆的 url-test 模板，拒绝写入")
 	}
 
-	dir := m.stateDir
-	backup := filepath.Join(dir, "apply-groups-"+now.Format("20060102T150405Z")+".json")
-	if data, err := json.MarshalIndent(map[string]any{"groups": groups}, "", "  "); err == nil {
-		if err := os.WriteFile(backup, data, 0o600); err != nil {
-			return ApplyResult{}, fmt.Errorf("写入备份失败，已停止: %w", err)
-		}
+	original, err := json.Marshal(groups)
+	if err != nil {
+		return ApplyResult{}, err
 	}
+	var before []any
+	if err = json.Unmarshal(original, &before); err != nil {
+		return ApplyResult{}, err
+	}
+	backup := ""
 
 	byID := map[string]map[string]any{}
 	byName := map[string]map[string]any{}
@@ -127,6 +138,16 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 	if len(desired) > 8 {
 		desired = desired[:8]
 	}
+	px, err := m.client.proxies(ctx)
+	if err != nil || len(px) == 0 {
+		return ApplyResult{}, errString("控制器不可读或为空，保留现场")
+	}
+	m.mu.Lock()
+	missingShare := strings.TrimSpace(os.Getenv("GOVERNANCE_SHARE_TOKEN")) != "" && len(m.shareNames) == 0
+	m.mu.Unlock()
+	if missingShare {
+		return ApplyResult{}, errString("手机分享目录不可读，保留现场")
+	}
 	var names []string
 	for _, p := range desired {
 		id := stewardID(p.ID)
@@ -146,7 +167,21 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 		}
 		g["id"], g["name"] = id, name
 		g["type"], g["mode"] = "urltest", "static"
-		g["members"] = toAny(p.Members)
+		current := groupMembers(g["members"])
+		members := m.refillMembers(p, current, px, now)
+		if len(members) == 0 {
+			return ApplyResult{}, fmt.Errorf("%s 没有新鲜可用候选，保留现场", name)
+		}
+		if automatic && existing[name] {
+			if !strings.EqualFold(fmt.Sprint(base["type"]), "urltest") {
+				return ApplyResult{}, errString("受管池类型已由人工调整，保留现场")
+			}
+			if base["enabled"] == false {
+				return ApplyResult{}, errString("受管池已暂停，保留现场")
+			}
+			members = stableMembers(current, members)
+		}
+		g["members"] = toAny(members)
 		g["keywords"] = []any{}
 		g["subscriptionIds"] = []any{}
 		g["interval"], g["tolerance"] = poolInterval(p), 50
@@ -162,7 +197,7 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 		byID[id] = base
 		names = append(names, name)
 	}
-	groups = reconcileHierarchy(groups)
+	groups = preserveHierarchy(before, reconcileHierarchy(groups))
 	stewardNames := []string{}
 	for _, item := range groups {
 		if g, ok := item.(map[string]any); ok {
@@ -171,27 +206,35 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 			}
 		}
 	}
-	if err := m.client.put(ctx, "/api/openbox/groups", map[string]any{"groups": groups}); err != nil {
-		return ApplyResult{}, fmt.Errorf("写分组失败: %w", err)
-	}
-
-	verify, err := m.client.groups(ctx)
-	if err != nil {
-		return ApplyResult{}, fmt.Errorf("写入后回读失败: %w", err)
-	}
-	seen := map[string]bool{}
-	for _, g := range verify.Groups {
-		seen[g.Name] = true
-	}
-	for _, name := range names {
-		if !seen[name] {
-			return ApplyResult{}, fmt.Errorf("回读缺少分组 %s", name)
+	if len(req.Bindings) > 0 {
+		if _, err := m.planBindings(ctx, req.Bindings, stewardNames, nil); err != nil {
+			return ApplyResult{}, err
 		}
 	}
-
-	result := ApplyResult{Groups: names, Backup: backup, Verified: true}
+	changed := !groupsEqual(before, groups) || m.pendingApply("/api/openbox/groups")
+	if changed {
+		backup, err = m.applySnapshot("groups", map[string]any{"groups": before})
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		if err = m.writeManaged(ctx, "/api/openbox/groups", map[string]any{"groups": groups}); err != nil {
+			return ApplyResult{}, fmt.Errorf("写分组失败: %w", err)
+		}
+		raw, e := m.client.getRaw(ctx, "/api/openbox/groups")
+		if e != nil {
+			return ApplyResult{}, fmt.Errorf("分组回读失败: %w", e)
+		}
+		got, ok := raw["groups"].([]any)
+		if !ok || !groupsEqual(groups, got) {
+			return ApplyResult{}, errString("分组回读内容不一致，保留重试")
+		}
+		if err = m.setApplyPending("/api/openbox/groups", false); err != nil {
+			return ApplyResult{}, err
+		}
+	}
+	result := ApplyResult{Groups: names, Backup: backup}
 	if len(req.Bindings) > 0 {
-		bound, err := m.bindPolicies(ctx, req.Bindings, stewardNames)
+		bound, err := m.planBindings(ctx, req.Bindings, stewardNames, &result)
 		if err != nil {
 			return result, err
 		}
@@ -206,14 +249,28 @@ func (m *Manager) Apply(ctx context.Context, req ApplyRequest) (ApplyResult, err
 		_ = m.saveLocked()
 		m.mu.Unlock()
 	}
+	result.Verified = true
 	m.mu.Lock()
-	m.appendEventLocked(now, "apply", "info", fmt.Sprintf("写入 %d 个 Steward 组，绑定 %d 项策略", len(names), len(result.Bound)), "", "")
+	m.appendEventLocked(now, "apply", "info", fmt.Sprintf("%s（核对 %d 个受管组、%d 项绑定）", result.writeSummary(), len(names), len(result.Bound)), "", "")
 	_ = m.saveLocked()
 	m.mu.Unlock()
 	return result, nil
 }
 
-func (m *Manager) bindPolicies(ctx context.Context, bindings map[string]string, validGroups []string) (map[string]string, error) {
+func (r ApplyResult) writeSummary() string {
+	switch {
+	case r.Backup != "" && r.ProfileBackup != "":
+		return "已写入分组和策略"
+	case r.Backup != "":
+		return "仅写入分组"
+	case r.ProfileBackup != "":
+		return "仅写入策略"
+	default:
+		return "核对一致，未写入面板"
+	}
+}
+
+func (m *Manager) planBindings(ctx context.Context, bindings map[string]string, validGroups []string, result *ApplyResult) (map[string]string, error) {
 	allowed := map[string]bool{}
 	for _, name := range validGroups {
 		allowed[name] = true
@@ -235,6 +292,8 @@ func (m *Manager) bindPolicies(ctx context.Context, bindings map[string]string, 
 		return nil, errString("policies 结构异常，拒绝绑定")
 	}
 	applied := map[string]string{}
+	changed := false
+	original, _ := json.Marshal(profile)
 	for i, item := range policies {
 		p, ok := item.(map[string]any)
 		if !ok {
@@ -248,16 +307,31 @@ func (m *Manager) bindPolicies(ctx context.Context, bindings map[string]string, 
 		if !allowed[target] {
 			return applied, fmt.Errorf("绑定目标 %s 不是本次写入的 Steward 组", target)
 		}
+		if fmt.Sprint(p["default"]) != target {
+			changed = true
+		}
 		p["default"] = target
 		policies[i] = p
 		applied[name] = target
 	}
-	if len(applied) == 0 {
-		return applied, errString("绑定请求没有命中任何现有策略")
+	if len(applied) != len(bindings) {
+		return applied, errString("部分绑定未命中现有策略，拒绝写入")
+	}
+	if result == nil {
+		return applied, nil
+	}
+	if !changed && !m.pendingApply("/api/openbox/profile") {
+		return applied, nil
+	}
+	var before map[string]any
+	_ = json.Unmarshal(original, &before)
+	backup, err := m.applySnapshot("profile", map[string]any{"profile": before})
+	if err != nil {
+		return applied, err
 	}
 	routing["policies"] = policies
 	profile["routing"] = routing
-	if err := m.client.put(ctx, "/api/openbox/profile", profile); err != nil {
+	if err := m.writeManaged(ctx, "/api/openbox/profile", profile); err != nil {
 		return applied, fmt.Errorf("写 profile 失败: %w", err)
 	}
 	readback, err := m.client.getRaw(ctx, "/api/openbox/profile")
@@ -278,6 +352,10 @@ func (m *Manager) bindPolicies(ctx context.Context, bindings map[string]string, 
 			return applied, fmt.Errorf("绑定回读不一致：%s=%s，期望 %s", name, got[name], target)
 		}
 	}
+	if err := m.setApplyPending("/api/openbox/profile", false); err != nil {
+		return applied, err
+	}
+	result.ProfileBackup = backup
 	return applied, nil
 }
 

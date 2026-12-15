@@ -120,8 +120,7 @@ export function useControllerDiscovery(options: DiscoveryOptions) {
       pending = false
       return
     }
-    access.value = false
-    authFailed.value = false
+    if (response[0].status === 'fulfilled' && !access.value) authFailed.value = false
     if (response[0].status === 'rejected')
       health.value = { status: 'degraded', mihomo_connected: false }
     const bad = response.find((item) => item.status === 'rejected') as

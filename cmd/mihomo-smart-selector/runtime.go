@@ -152,7 +152,7 @@ func serveOnce(ctx context.Context, path string, storage *runtimeStorage) (bool,
 	defer cancelRequests()
 	server := &http.Server{
 		Handler: apiServer.Handler(), ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
+		ReadTimeout: 15 * time.Second, WriteTimeout: 180 * time.Second, IdleTimeout: 60 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return requests },
 	}
 	manager.StartMaintenance()

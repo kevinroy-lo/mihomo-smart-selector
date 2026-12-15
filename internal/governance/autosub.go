@@ -32,6 +32,9 @@ type autoSubConfig struct {
 	Streak      int
 	Grace       time.Duration
 	Recheck     time.Duration
+	// MinHealthy 是绝对健康数下限：比例再低，只要还有这么多可用出口就不停用，
+	// 否则会把受管池的供给一次性抽干（免费源整体比例普遍偏低）。
+	MinHealthy int
 }
 
 func envFloat(key string, def float64) float64 {
@@ -57,6 +60,7 @@ func autoSubConfigFromEnv() autoSubConfig {
 		Streak:      envInt("GOVERNANCE_AUTO_DISABLE_STREAK", 3),
 		Grace:       time.Duration(envInt("GOVERNANCE_AUTO_DISABLE_GRACE_HOURS", 24)) * time.Hour,
 		Recheck:     time.Duration(envInt("GOVERNANCE_AUTO_DISABLE_RECHECK_HOURS", 72)) * time.Hour,
+		MinHealthy:  envInt("GOVERNANCE_AUTO_DISABLE_MIN_HEALTHY", 40),
 	}
 }
 
@@ -193,6 +197,9 @@ func (m *Manager) autoDisableSubs(parent context.Context) {
 			guard.BadStreak = 0
 		case float64(s.recent)/float64(s.total) > tier.MaxHealthy:
 			guard.BadStreak = 0
+		case cfg.MinHealthy > 0 && s.recent >= cfg.MinHealthy:
+			// 绝对健康数达标：比例低但可用出口仍多，停用会抽干受管池供给。
+			guard.BadStreak = 0
 		default:
 			guard.BadStreak++
 			if guard.BadStreak >= tier.Streak && enabledCount > 1 {
@@ -299,7 +306,7 @@ func (m *Manager) autoDisableSubs(parent context.Context) {
 	if disabledAny && len(bindings) > 0 {
 		ctx, cancel := context.WithTimeout(parent, 90*time.Second)
 		defer cancel()
-		if _, err := m.Apply(ctx, ApplyRequest{Confirm: true, Bindings: bindings}); err != nil {
+		if _, err := m.apply(ctx, ApplyRequest{Confirm: true, Bindings: bindings}, true); err != nil {
 			m.mu.Lock()
 			m.appendEventLocked(time.Now().UTC(), "auto-disable", "warn", "自动停用后重建受管池失败："+err.Error(), "", "")
 			_ = m.saveLocked()

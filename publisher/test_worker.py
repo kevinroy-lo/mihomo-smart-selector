@@ -1,0 +1,88 @@
+import unittest,base64,threading,http.server,urllib.parse as url
+from worker import *
+from pools import *
+NOW=1800000000
+CFG={'sources':[{'url':'https://fixture.invalid/list'}]}
+P=[dict(type=k,server='192.0.2.1',name='香港',port=i+1000,password='test-only') for i,k in enumerate(('anytls','hysteria2','trojan'))]
+RAW=json.dumps({'proxies':P}).encode()
+class Fake:
+    def __init__(self,*args):pass
+    def probe(self,k,svc):return 50
+    def close(self):pass
+class Checks(unittest.TestCase):
+    def test_dual(self):
+        with tempfile.TemporaryDirectory() as d:
+            a=tick(Path(d),CFG,NOW,lambda _:RAW,Fake);self.assertEqual(a['total'],3)
+            b=tick(Path(d),CFG,NOW+60,lambda _:RAW,Fake)
+            b=tick(Path(d),CFG,NOW+120,lambda _:RAW,Fake)
+            self.assertEqual(b['counts']['AI'],3)
+            names=[x['name'] for x in yaml.safe_load(b['openbox'])['proxies']]
+            self.assertEqual(names,[url.unquote(x.split('#')[1]) for x in base64.b64decode(b['sr']).decode().splitlines()]);self.assertEqual(len(set(names)),3)
+            self.assertIsNone(tick(Path(d),{'sources':[]},NOW+121,lambda _:RAW,Fake));self.assertFalse((Path(d)/'current.json').exists())
+    def test_service(self):
+        nodes=entries(RAW,'a');s={};st=dict(nodes={},sources={'a':s})
+        for k in nodes:
+            e=st['nodes'][k]={}
+            for svc in TARGETS:record(s,e,svc,0 if svc=='claude' else 55,NOW)
+        snap=publish(nodes,st,NOW);self.assertNotIn('AI',snap['counts']);self.assertEqual(snap['counts']['YOUTUBE'],3);self.assertEqual(snap['counts']['SPOTIFY'],3)
+        self.assertRaises(ValueError,publish,nodes,st,NOW,('AI',));self.assertRaises(ValueError,publish,nodes,st,NOW+1801)
+    def test_cooling(self):
+        nodes=entries(RAW,'a');s={};st=dict(nodes={},sources={'a':s});e={}
+        for i in range(10):record(s,e,'base',None,NOW)
+        self.assertFalse(s)
+        for i in range(6):record(s,e,'base',0,NOW)
+        self.assertFalse(schedule(nodes,st,NOW+899));self.assertEqual(len(schedule(nodes,st,NOW+900)),1)
+        record(s,e,'base',0,NOW+900);self.assertEqual(s['until'],NOW+2700)
+        for t in [NOW+2700,NOW+3300]:record(s,e,'base',100,t)
+        self.assertEqual(s['level'],0)
+    def test_dedup(self):
+        nodes={**entries(RAW,'a'),**entries(RAW,'b')};st=dict(nodes={},sources={'a':{},'b':{}})
+        for k in nodes:record({},st['nodes'].setdefault(k,{}),'base',60,NOW)
+        self.assertEqual(publish(nodes,st,NOW)['total'],3)
+    def test_cache(self):
+        st={'nodes':{},'sources':{}};self.assertTrue(catalog(CFG,st,NOW,lambda _:RAW));self.assertTrue(catalog(CFG,st,NOW+3660,lambda _:b'bad'));self.assertFalse(catalog(CFG,st,NOW+22000,lambda _:b'bad'))
+    def test_reject(self):
+        for item in [dict(P[0],port=0),dict(P[0],**{'dialer-proxy':'other'}),dict(P[0],type='invalid')]:self.assertRaises(ValueError,entries,json.dumps({'proxies':[item]}),'a')
+    def test_saturated(self):
+        st=dict(nodes={},sources={'a':{}})
+        nodes={str(i):('a',{},'') for i in range(84)}
+        for i in range(72):
+            record(st['sources']['a'],st['nodes'].setdefault(str(i),{}),'base',50,NOW-600)
+        fresh=set();old=services=0
+        for step in range(12):
+            now=NOW+step*60
+            jobs=schedule(nodes,st,now)
+            self.assertEqual(len(set(jobs)),12)
+            for k,svc in jobs:
+                e=st['nodes'][k]
+                if svc!='base':services+=1
+                elif 'base' not in e:fresh.add(k)
+                else:old+=1
+                record(st['sources']['a'],e,svc,50,now)
+        print('first probes',len(fresh),'refresh',old,'services',services)
+        self.assertEqual(len(fresh),12);self.assertGreater(old,0);self.assertGreater(services,0)
+    def test_budget(self):
+        st={'nodes':{},'sources':{'a':{},'b':{}}};n={str(i):('a' if i else 'b',{},'') for i in range(100)};q=schedule(n,st,NOW);self.assertEqual(len(q),12);self.assertIn(('0','base'),q)
+    def test_wait_for_loaded_nodes(self):
+        from unittest.mock import patch,Mock
+        proc=Mock();proc.poll.return_value=None
+        replies=[{'proxies':{}},{'proxies':{'a':{}}},{'proxies':{'a':{},'b':{}}}]
+        with tempfile.TemporaryDirectory() as d,patch('worker.subprocess.Popen',return_value=proc),patch('worker.time.sleep'),patch.object(Core,'get',side_effect=replies) as get:
+            c=Core(Path(d),[{'name':'a'},{'name':'b'}]);c.close()
+            self.assertEqual([call.args for call in get.call_args_list],[('proxies',)]*3)
+    def test_core(self):
+        class Local(http.server.BaseHTTPRequestHandler):
+            def log_message(self,*args):pass
+            def do_CONNECT(self):
+                self.send_response(200);self.end_headers();self.rfile.readline()
+                time.sleep(.02); self.wfile.write(b'HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n')
+            def do_GET(self):time.sleep(.02);self.send_response(204);self.end_headers()
+            do_HEAD=do_GET
+        with http.server.ThreadingHTTPServer(('127.0.0.1',0),Local) as httpd,tempfile.TemporaryDirectory() as d:
+            threading.Thread(target=httpd.serve_forever,daemon=True).start()
+            c=Core(Path(d),[dict(name='lab',type='http',server='127.0.0.1',port=httpd.server_port)])
+            try:
+                TARGETS['local']=('http://example.invalid/test',204);TARGETS['bad']=('http://example.invalid/wrong',200)
+                ok=c.probe('lab','local');bad=c.probe('lab','bad');print('core result',ok,bad);self.assertGreater(ok,0);self.assertEqual(bad,0)
+            finally:c.close();httpd.shutdown();TARGETS.pop('local');TARGETS.pop('bad')
+if __name__=='__main__':unittest.main(verbosity=2)

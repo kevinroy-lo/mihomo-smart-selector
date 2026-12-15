@@ -5,7 +5,7 @@ http:
     - 192.168.1.0/24
     - 100.64.0.0/10
 mihomo:
-  controller: "http://192.168.1.52:3036/api/controller"
+  controller: "http://iStoreOS:3036/api/controller"
   secret_env: NODE_STEWARD_CONTROLLER_SECRET
   request_timeout_seconds: 15
 storage:

@@ -22,9 +22,13 @@ import (
 type panelHTTPError struct {
 	Path   string
 	Status int
+	Detail string
 }
 
 func (e *panelHTTPError) Error() string {
+	if e.Detail != "" {
+		return fmt.Sprintf("面板接口 %s 返回 HTTP %d：%s", e.Path, e.Status, e.Detail)
+	}
 	return fmt.Sprintf("面板接口 %s 返回 HTTP %d", e.Path, e.Status)
 }
 
@@ -51,7 +55,9 @@ func newOpenBoxClient(base, password string) (*openBoxClient, error) {
 		base:     u,
 		password: password,
 		http: &http.Client{
-			Timeout:   15 * time.Second,
+			// Open-Box 面板 apply 会重生成整份配置并重载内核；节点上千时
+			// PUT /api/openbox/groups 实测可达 40s+，15s 会让每次写分组都超时。
+			Timeout:   180 * time.Second,
 			Transport: &http.Transport{Proxy: nil, DialContext: netDialer.DialContext, MaxIdleConnsPerHost: 4},
 		},
 	}, nil
@@ -128,7 +134,8 @@ func (c *openBoxClient) get(ctx context.Context, path string, query url.Values, 
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return &panelHTTPError{Path: path, Status: resp.StatusCode}
+			detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+			return &panelHTTPError{Path: path, Status: resp.StatusCode, Detail: strings.TrimSpace(string(detail))}
 		}
 		return json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(out)
 	}
@@ -240,6 +247,37 @@ func (c *openBoxClient) put(ctx context.Context, path string, body any) error {
 			detail, _ := io.ReadAll(io.LimitReader(resp.Body, 400))
 			return fmt.Errorf("面板写入 %s 返回 HTTP %d %s", path, resp.StatusCode, strings.TrimSpace(string(detail)))
 		}
+		payload, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+		if err != nil || len(payload) > 1<<20 {
+			return errors.New("面板写入响应不可读")
+		}
+		managed := path == "/api/openbox/groups" || path == "/api/openbox/profile"
+		if len(bytes.TrimSpace(payload)) == 0 {
+			if managed {
+				return errors.New("面板未确认应用成功")
+			}
+			return nil
+		}
+		var reply struct {
+			OK      *bool           `json:"ok"`
+			Success *bool           `json:"success"`
+			Error   json.RawMessage `json:"error"`
+			Applied *struct {
+				OK *bool `json:"ok"`
+			} `json:"applied"`
+		}
+		if json.Unmarshal(payload, &reply) != nil {
+			return errors.New("面板写入响应不是有效 JSON")
+		}
+		if (reply.OK != nil && !*reply.OK) || (reply.Success != nil && !*reply.Success) || (reply.Applied != nil && (reply.Applied.OK == nil || !*reply.Applied.OK)) {
+			return errors.New("面板报告应用失败")
+		}
+		if e := string(bytes.TrimSpace(reply.Error)); e != "" && e != "null" && e != `""` && e != "false" {
+			return errors.New("面板写入返回业务错误")
+		}
+		if managed && (reply.Applied == nil || reply.Applied.OK == nil || !*reply.Applied.OK) {
+			return errors.New("面板未确认应用成功")
+		}
 		return nil
 	}
 	return errors.New("面板鉴权失效且续期后仍被拒绝")
@@ -283,15 +321,17 @@ func (c *openBoxClient) probeQueue(ctx context.Context) (probeStats, error) {
 	return out, err
 }
 
-func (c *openBoxClient) proxies(ctx context.Context) (map[string]struct {
-	Now  string `json:"now"`
-	Type string `json:"type"`
-}, error) {
+type controllerProxy struct {
+	Now     string          `json:"now"`
+	Type    string          `json:"type"`
+	Alive   *bool           `json:"alive"`
+	Hidden  *bool           `json:"hidden"`
+	History []latencySample `json:"history"`
+}
+
+func (c *openBoxClient) proxies(ctx context.Context) (map[string]controllerProxy, error) {
 	var out struct {
-		Proxies map[string]struct {
-			Now  string `json:"now"`
-			Type string `json:"type"`
-		} `json:"proxies"`
+		Proxies map[string]controllerProxy `json:"proxies"`
 	}
 	err := c.get(ctx, "/api/controller/proxies", nil, &out)
 	return out.Proxies, err
@@ -333,6 +373,10 @@ func (c *openBoxClient) nodeInfo(ctx context.Context, name string) (nodeInfo, er
 // delay performs one bounded probe through the controller. Background priority
 // keeps interactive panel requests ahead of governance work.
 func (c *openBoxClient) delay(ctx context.Context, name, probeURL string, timeoutMS int) (int, error) {
+	return c.delayExpected(ctx, name, probeURL, timeoutMS, 0)
+}
+
+func (c *openBoxClient) delayExpected(ctx context.Context, name, probeURL string, timeoutMS, expectedStatus int) (int, error) {
 	var out struct {
 		Delay int `json:"delay"`
 	}
@@ -340,6 +384,9 @@ func (c *openBoxClient) delay(ctx context.Context, name, probeURL string, timeou
 	query.Set("url", probeURL)
 	query.Set("timeout", fmt.Sprint(timeoutMS))
 	query.Set("priority", "background")
+	if expectedStatus > 0 {
+		query.Set("expected", fmt.Sprint(expectedStatus))
+	}
 	err := c.get(ctx, "/api/controller/proxies/"+url.PathEscape(name)+"/delay", query, &out)
 	if err != nil {
 		return 0, err
