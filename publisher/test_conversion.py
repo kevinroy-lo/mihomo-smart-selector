@@ -1,6 +1,8 @@
 import base64,json,unittest,urllib.parse as url
+import copy
 import yaml
 from worker import catalog,entries,ident,publish,record,normalize
+from formats import parse_payload, singbox_outbound
 
 NOW=1800000000
 UID='00000000-0000-4000-8000-000000000001'
@@ -16,6 +18,44 @@ def snapshot():
     return publish(nodes,state,NOW,limit=len(CASES))
 
 class Conversion(unittest.TestCase):
+    def test_supported_payload_envelopes(self):
+        clash=yaml.safe_dump({'proxies':[copy.deepcopy(item) for item in CASES]},allow_unicode=True)
+        singbox={'outbounds':[
+            {'type':'selector','tag':'group','outbounds':['node']},
+            {'type':'vless','tag':'香港','server':'2001:db8::1','server_port':443,
+             'uuid':UID,'tls':{'enabled':True,'server_name':'test.invalid'},
+             'transport':{'type':'ws','path':WS['path'],'headers':WS['headers']}},
+            {'type':'urltest','tag':'test','outbounds':['node']},
+            {'type':'direct','tag':'direct'}]}
+        link='vless://'+UID+'@[2001:db8::1]:443?encryption=none&security=tls&type=ws&sni=test.invalid&path=%2Fa%3Fx%3D1%26b%3D2&host=ws.invalid#%E9%A6%99%E6%B8%AF'
+        for raw in (clash,json.dumps({'proxies':CASES}),json.dumps(singbox),link,
+                    base64.b64encode(link.encode()).decode()):
+            nodes=parse_payload(raw)
+            parsed=entries(raw,'fixture')
+            self.assertEqual(len(nodes),len(parsed))
+            self.assertGreaterEqual(len(parsed),1)
+        self.assertEqual(len(parse_payload(json.dumps(singbox))),1)
+
+    def test_singbox_rejects_lossy_options(self):
+        basic={'type':'vless','tag':'v','server':'proxy.invalid','server_port':443,'uuid':UID}
+        samples=[dict(basic,zero_rtt_handshake=True),
+                 dict(basic,tls={'enabled':'false'}),
+                 dict(basic,tls={'enabled':True,'ech':{'enabled':True}}),
+                 dict(basic,transport={'type':'ws','max_early_data':2048}),
+                 dict(basic,transport={'type':'quic'}),
+                 dict(basic,flow='xtls-rprx-vision')]
+        for outbound in samples:
+            with self.subTest(keys=tuple(sorted(set(outbound)-{'type','tag','server','server_port','uuid'}))):
+                with self.assertRaises(ValueError):singbox_outbound(outbound)
+
+    def test_unsupported_uri_security_is_not_silently_downgraded(self):
+        for link in (f'vless://{UID}@proxy.invalid:443?type=grpc&serviceName=svc#v',
+                     f'vless://{UID}@proxy.invalid:443?security=xtls&type=tcp#v',
+                     'trojan://pw@proxy.invalid:443?type=ws&path=%2Fx#t',
+                     'hysteria2://pw@proxy.invalid:443?obfs=salamander&obfs-password=x#h'):
+            with self.subTest(scheme=link.partition('://')[0]):
+                with self.assertRaises(ValueError):parse_payload(link)
+
     def test_roundtrip(self):
         snap=snapshot();rows=yaml.safe_load(snap['openbox'])['proxies'];uris=base64.b64decode(snap['sr'],validate=True).decode().splitlines()
         self.assertEqual(len(rows),len(CASES));self.assertEqual(len(uris),len(rows))

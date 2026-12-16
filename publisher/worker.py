@@ -2,7 +2,8 @@ import os, time, json, secrets, tempfile, subprocess, fcntl, urllib.request as u
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from pools import SERVICES,normalize,ident,publish,current_base,due,record,rank
-import re
+import re, http.cookiejar
+from formats import parse_payload, singbox_outbound
 TARGETS={'base':('https://www.gstatic.com/generate_204',204),'youtube':('https://www.youtube.com/generate_204',204),'spotify':('https://open.spotify.com/',200),'chatgpt':('https://chatgpt.com/',200),'gemini':('https://gemini.google.com/',200),'claude':('https://claude.ai/robots.txt',200)}
 class NoRedirect(u.HTTPRedirectHandler):
     def redirect_request(self,*args):return None
@@ -16,12 +17,14 @@ def atomic(file,obj):
 def entries(raw,sid):
     if len(raw)>4194304:raise ValueError('large source')
     if any(isinstance(t,(yaml.tokens.AliasToken,yaml.tokens.AnchorToken)) for t in yaml.scan(raw)):raise ValueError('yaml references')
-    data=yaml.safe_load(raw)['proxies'];out={}
+    data=parse_payload(raw);out={}
     if not isinstance(data,list) or len(data)>5000:raise ValueError('source size')
     for item in data:
         try:
-            p=dict(item);name=p.pop('name');normalize(dict(p,name='Lab'))
+            p=dict(item);name=str(p.pop('name','')) or 'Node'
+            normalize(dict(p,name='Lab'))
             region=next((k for k,pat in [('HK','香港|🇭🇰|Hong Kong|\\bHK\\b'),('JP','日本|🇯🇵|Japan|\\bJP\\b'),('US','美国|美國|🇺🇸|United States|\\bUS\\b'),('SG','新加坡|🇸🇬|Singapore|\\bSG\\b')] if re.search(pat,name,re.I)),'')
+            p['name']=name
             out[ident([sid,p])]=(sid,p,region)
         except (TypeError,ValueError,AttributeError,KeyError):continue
     if not out:raise ValueError('empty source')
@@ -46,12 +49,47 @@ def fetch(addr):
             return r.read(4194305)
     finally:conn.close()
 
+def openbox_catalog(spec, now):
+    base=os.environ.get('OPENBOX_BASE_URL','http://iStoreOS:3036').rstrip('/')
+    password=Path(os.environ.get('OPENBOX_PASSWORD_FILE','/run/secrets/openbox_password')).read_text().strip()
+    jar=http.cookiejar.CookieJar();client=u.build_opener(u.HTTPCookieProcessor(jar))
+    req=u.Request(base+'/api/auth/login',data=json.dumps({'password':password}).encode(),headers={'Content-Type':'application/json'},method='POST')
+    with client.open(req,timeout=12) as r:
+        auth=json.load(r)
+    if auth.get('authenticated') is not True:raise ValueError('Open-Box authentication failed')
+    def get(path):
+        with client.open(u.Request(base+path),timeout=20) as r:return json.load(r)
+    subscriptions=get('/api/openbox/subscriptions').get('subscriptions',[])
+    enabled={x['name'] for x in subscriptions if x.get('enabled') is not False and x.get('name')!='NodeSteward高可用'}
+    config=get('/api/openbox/config/preview').get('config',{})
+    out=[]
+    for item in config.get('outbounds',[]):
+        tag=item.get('tag',''); source=tag.split(' | ',1)[0]
+        if source not in enabled:continue
+        try:p=singbox_outbound(item)
+        except (TypeError,ValueError,KeyError):continue
+        if p:
+            # Keep the source identity and exact Open-Box node tag for auditability.
+            p['name']=tag
+            out.append(p)
+    if not out:raise ValueError('Open-Box produced no convertible enabled nodes')
+    payload=yaml.safe_dump({'proxies':out},allow_unicode=True,sort_keys=False).encode()
+    return entries(payload,ident(spec['url']))
+
 def catalog(cfg,state,now,get=fetch):
     live={};sources=state['sources'];active=set()
     for spec in cfg['sources']:
         if spec.get('enabled',True) is not True:continue
         sid=ident(spec['url']);active.add(sid);s=sources.setdefault(sid,{})
-        if now>=s.get('next',0) or spec.get('refresh',0)!=s.get('refresh',0):
+        if spec.get('kind')=='openbox':
+            if now>=s.get('next',0):
+                try:
+                    parsed=openbox_catalog(spec,now)
+                    s.update(cache=parsed,at=now,next=now+60,errors=0)
+                except Exception as exc:
+                    s['errors']=s.get('errors',0)+1;s['next']=now+60
+                    print('Open-Box source refresh failed:',type(exc).__name__,flush=True)
+        elif now>=s.get('next',0) or spec.get('refresh',0)!=s.get('refresh',0):
             s['refresh']=spec.get('refresh',0)
             try:
                 parsed=entries(get(spec['url']),sid)
@@ -59,7 +97,6 @@ def catalog(cfg,state,now,get=fetch):
             except Exception:
                 s['errors']=s.get('errors',0)+1;s['next']=now+min(3600,300*2**min(4,s['errors']-1))
         if 0<=now-s.get('at',0)<21600:
-            # A previous release may have admitted entries no longer convertible.
             for key,row in s.get('cache',{}).items():
                 try:
                     owner,item,region=row
