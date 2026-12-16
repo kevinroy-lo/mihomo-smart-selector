@@ -224,63 +224,47 @@ function diagnosticsKey(event: KeyboardEvent, index: number) {
       </button>
     </div>
     <template v-else>
-      <section
-        class="gov-summary"
-        aria-label="治理概况"
-      >
-        <article class="gov-panel"
-          ><h2>健康节点</h2
-          ><strong class="gov-summary-number good">{{ count(snapshot.summary.healthy) }}</strong
-          ><p class="gov-muted">待验证 {{ count(snapshot.summary.unknown) }}</p></article
-        >
-        <article class="gov-panel"
-          ><h2>订阅来源</h2
-          ><strong class="gov-summary-number">{{ count(snapshot.summary.subscriptions) }}</strong
-          ><p class="gov-muted">节点记录 {{ count(snapshot.summary.nodes) }}</p></article
-        >
-        <article class="gov-panel"
-          ><h2>治理排队</h2
-          ><strong
-            class="gov-summary-number"
-            :class="{ warning: queueActive }"
-            >{{ count(snapshot.queue.pending) }}</strong
-          ><p class="gov-muted"
-            >验证中 {{ count(snapshot.queue.running) }} · 延后
-            {{ count(snapshot.queue.deferred) }}</p
-          ></article
-        >
-        <article class="gov-panel"
-          ><h2>Open-Box 后台</h2
-          ><strong
-            class="gov-summary-number"
-            :class="{ 'is-text': snapshot.queue.openbox_background == null }"
-            >{{
-              snapshot.queue.openbox_background == null
-                ? '未上报'
-                : count(snapshot.queue.openbox_background)
-            }}</strong
-          ><p class="gov-muted">独立任务，不受治理预算控制</p></article
-        >
+      <section class="gov-summary" aria-label="治理概况">
+        <article class="gov-panel">
+          <h2>健康节点</h2>
+          <strong class="gov-summary-number good">{{ count(snapshot.summary.healthy) }}</strong>
+          <p class="gov-muted">待验证 {{ count(snapshot.summary.unknown) }}</p>
+        </article>
+        <article class="gov-panel">
+          <h2>订阅来源</h2>
+          <strong class="gov-summary-number">{{ count(snapshot.summary.subscriptions) }}</strong>
+          <p class="gov-muted">节点记录 {{ count(snapshot.summary.nodes) }}</p>
+        </article>
       </section>
-      <div
-        v-if="queueWarning"
-        class="gov-notice gov-warning"
-        role="status"
-        >{{ queueWarning }}</div
-      >
+      <div v-if="queueWarning" class="gov-notice gov-warning" role="status">{{ queueWarning }}</div>
+      <details class="gov-runtime">
+        <summary>运行详情 <span>队列与 Open-Box 后台</span></summary>
+        <div class="gov-runtime-grid">
+          <div><span>待处理</span><strong>{{ count(snapshot.queue.pending) }}</strong></div>
+          <div><span>验证中</span><strong>{{ count(snapshot.queue.running) }}</strong></div>
+          <div><span>已延后</span><strong>{{ count(snapshot.queue.deferred) }}</strong></div>
+          <div><span>Open-Box 后台</span><strong>{{ snapshot.queue.openbox_background == null ? '未上报' : count(snapshot.queue.openbox_background) }}</strong></div>
+        </div>
+      </details>
       <section class="gov-workbench">
           <div class="gov-between">
             <p class="gov-muted">仅管理候选与推荐，不代表生产选路已联动。</p>
-            <button
-              class="gov-button"
-              :disabled="!writable || !snapshot.enabled"
-              @click="reconcile"
-              ><RefreshCw
-                :size="16"
-                :class="{ 'gov-spinning': busy === 'reconcile' }"
-                aria-hidden="true"
-              />{{ busy === 'reconcile' ? '提交中…' : '重新发现来源' }}</button
-            >
+            <details class="gov-tools">
+              <summary>更多操作</summary>
+              <div class="gov-tools-menu">
+                <button
+                  class="gov-button"
+                  :disabled="!writable || !snapshot.enabled"
+                  @click="reconcile"
+                  ><RefreshCw
+                    :size="16"
+                    :class="{ 'gov-spinning': busy === 'reconcile' }"
+                    aria-hidden="true"
+                  />{{ busy === 'reconcile' ? '提交中…' : '重新发现来源' }}</button
+                >
+                <span>低频维护操作</span>
+              </div>
+            </details>
           </div>
           <div
             class="gov-tabs"

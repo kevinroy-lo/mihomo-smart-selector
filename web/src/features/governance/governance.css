@@ -247,7 +247,7 @@
 /* Metric cards -------------------------------------------------------------- */
 .gov-summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
 .gov-summary .gov-panel {
@@ -1131,9 +1131,6 @@
   }
 }
 @media (max-width: 1100px) {
-  .gov-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .governance :deep(.gov-budget-layout) {
     grid-template-columns: 1fr;
     gap: 20px;
@@ -1352,10 +1349,57 @@
   }
 }
 
-/* "启用状态未上报" needs attention, so it must not read as a neutral chip. */
-.governance :deep(.gov-badge.unknown) {
-  color: var(--warning);
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
+/* Daily view: keep operational status visible, move queue internals and rare actions out of the way. */
+.gov-runtime {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.gov-runtime > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 14px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  list-style: none;
+}
+.gov-runtime > summary::-webkit-details-marker { display: none; }
+.gov-runtime > summary::after {
+  content: '+';
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 17px;
+}
+.gov-runtime[open] > summary::after { content: '−'; }
+.gov-runtime > summary span { color: var(--muted); font-size: 12px; font-weight: 400; }
+.gov-runtime-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0 14px 14px;
+}
+.gov-runtime-grid > div { display: flex; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.gov-runtime-grid span { color: var(--muted); font-size: 12px; }
+.gov-runtime-grid strong { font-variant-numeric: tabular-nums; font-size: 13px; }
+.gov-tools { position: relative; }
+.gov-tools > summary { display: flex; align-items: center; min-height: 36px; padding: 0 11px; color: var(--muted); font-size: 12px; cursor: pointer; list-style: none; }
+.gov-tools > summary::-webkit-details-marker { display: none; }
+.gov-tools > summary::after { content: '⌄'; margin-left: 8px; }
+.gov-tools-menu { position: absolute; z-index: 5; right: 0; top: calc(100% + 4px); display: grid; gap: 6px; min-width: 190px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: 0 8px 24px rgb(17 32 25 / 12%); }
+.gov-tools-menu > span { padding: 2px 4px; color: var(--muted); font-size: 11px; }
+.gov-workbench { margin-top: 2px; padding: 18px 20px 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-soft); }
+.gov-workbench > .gov-between { margin-bottom: 8px; }
+.gov-workbench > .gov-between > p { font-size: 12px; }
+@media (max-width: 700px) {
+  .gov-runtime-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gov-runtime > summary { min-height: 44px; }
+  .gov-workbench { padding: 14px; }
+  .gov-tools-menu { position: fixed; right: 12px; left: 12px; }
+  .gov-tools-menu .gov-button { width: 100%; }
 }
 
 @media (max-width: 700px) {
