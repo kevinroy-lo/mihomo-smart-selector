@@ -319,6 +319,9 @@ export const en = {
   偏好设置: 'Settings',
   '管理服务配置、存储与界面偏好': 'Manage service configuration, storage and appearance',
   '输入局域网访问 token。': 'Enter the token for LAN access.',
+  '令牌保存在当前浏览器，请在可信设备上登录。':
+    'This browser saves your token. Sign in only on a trusted device.',
+  登录: 'Sign in',
   安全连接: 'Connect securely',
   退出登录: 'Sign out',
   'Token 无效或已变更，请重新输入。': 'The token is invalid or changed. Enter it again.',
