@@ -17,6 +17,10 @@ function needsAttention(source: GovernanceSubscription) {
   return source.node_count > 0 && healthRatio(source) < 35
 }
 const attentionCount = computed(() => props.subscriptions.filter(needsAttention).length)
+function setAttentionFilter(value: boolean) {
+  attentionOnly.value = value
+  page.value = 1
+}
 const filtered = computed(() =>
   props.subscriptions.filter(
     (source) =>
@@ -61,7 +65,7 @@ function healthTone(source: GovernanceSubscription) {
           type="button"
           class="gov-filter"
           :class="{ active: !attentionOnly }"
-          @click="attentionOnly = false; page = 1"
+          @click="setAttentionFilter(false)"
         >
           全部 {{ subscriptions.length }}
         </button>
@@ -69,11 +73,11 @@ function healthTone(source: GovernanceSubscription) {
           type="button"
           class="gov-filter"
           :class="{ active: attentionOnly }"
-          @click="attentionOnly = true; page = 1"
+          @click="setAttentionFilter(true)"
         >
           需关注 {{ attentionCount }}
-        </button>
-      </div><label class="gov-source-search"
+        </button> </div
+      ><label class="gov-source-search"
         ><span class="sr-only">搜索订阅来源</span
         ><Search
           :size="17"

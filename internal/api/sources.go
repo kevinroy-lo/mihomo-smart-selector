@@ -26,6 +26,7 @@ type inputSource struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	URL     string `json:"url"`
+	Kind    string `json:"kind,omitempty"`
 	Enabled bool   `json:"enabled"`
 	Refresh int64  `json:"refresh,omitempty"`
 }
@@ -224,7 +225,7 @@ func (s *Server) manageSources(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid source", 503)
 			return
 		}
-		row := map[string]any{"id": x.ID, "name": x.Name, "host": u.Hostname(), "enabled": x.Enabled}
+		row := map[string]any{"id": x.ID, "name": x.Name, "host": u.Hostname(), "kind": x.Kind, "enabled": x.Enabled}
 		if v, ok := stat.Rows[x.ID]; ok && stat.Revision == rev && x.Enabled {
 			row["stats"] = v
 		}

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t, translateMessage } from './i18n/index'
-import { computed, useTemplateRef } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import {
   Network,
   ScanLine,
@@ -16,9 +16,16 @@ import {
   Globe,
   ShieldCheck,
   Rss,
+  SlidersHorizontal,
+  Layers3,
+  Send,
+  MoreHorizontal,
+  X,
 } from '@lucide/vue'
 import { useApplication } from './app/useApplication'
 import ScanWorkbench from './features/scan/ScanWorkbench.vue'
+import StewardWorkbench from './features/steward/StewardWorkbench.vue'
+import type { WorkbenchMode } from './features/steward/types'
 import LanguageSelect from './shared/components/LanguageSelect.vue'
 import SettingsWorkspace from './features/settings/SettingsWorkspace.vue'
 import { useAppearance } from './features/settings/useAppearance'
@@ -61,21 +68,46 @@ const {
   scan,
 } = scanView
 const { openMonitorScan } = actions
+function navigateTo(id: string) {
+  page.value = id as (typeof navigation)[number]['id']
+  mobileAdvancedOpen.value = false
+}
 const { palette, mode: appearanceMode, theme, toggleTheme } = useAppearance()
 const workspace = useTemplateRef<HTMLElement>('workspace')
 const navigation = [
   {
     id: 'subscriptions',
-    label: '订阅管理',
+    label: '订阅源',
     shortLabel: '订阅',
-    description: '添加上游链接，自动筛选节点并分发给 OpenBox 和小火箭',
+    description: '管理 Steward 上游来源，统一进入策略测速和高可用发布',
     icon: Rss,
+  },
+  {
+    id: 'policies',
+    label: '策略测速',
+    shortLabel: '策略',
+    description: '按业务或地区分批验证节点，控制保留数量和来源宽度',
+    icon: SlidersHorizontal,
+  },
+  {
+    id: 'pool',
+    label: '高可用节点',
+    shortLabel: '节点池',
+    description: '查看新鲜健康节点、延迟证据和所属策略',
+    icon: Layers3,
+  },
+  {
+    id: 'publish',
+    label: '发布到 Open-Box',
+    shortLabel: '发布',
+    description: '只向 Open-Box 提供 Steward 高可用订阅',
+    icon: Send,
   },
   {
     id: 'governance',
     label: '节点治理',
     shortLabel: '治理',
-    description: '查看节点池健康状态与自动调整记录',
+    description: '查看 Open-Box 节点目录治理、事件与预算',
     icon: ShieldCheck,
   },
   {
@@ -102,7 +134,7 @@ const navigation = [
   {
     id: 'nodes',
     label: '节点目录',
-    shortLabel: '节点',
+    shortLabel: '目录',
     description: '按地区、来源与协议查找节点',
     icon: List,
   },
@@ -122,14 +154,20 @@ const navigation = [
   },
 ] as const
 const primaryNav = navigation.filter((item) =>
-  ['subscriptions', 'governance', 'monitor', 'nodes'].includes(item.id),
+  ['subscriptions', 'policies', 'pool', 'publish'].includes(item.id),
 )
 const advancedNav = navigation.filter(
-  (item) => !['subscriptions', 'governance', 'monitor', 'nodes'].includes(item.id),
+  (item) => !['subscriptions', 'policies', 'pool', 'publish'].includes(item.id),
 )
+const mobileAdvancedOpen = ref(false)
 const currentPage = computed(
   () => navigation.find((item) => item.id === page.value) || navigation[0],
 )
+const stewardMode = computed<WorkbenchMode>(() => {
+  if (page.value === 'policies' || page.value === 'pool' || page.value === 'publish')
+    return page.value
+  return 'subscriptions'
+})
 </script>
 
 <template>
@@ -143,7 +181,7 @@ const currentPage = computed(
         class="mark"
         aria-hidden="true"
       /><h1>Node Steward</h1>
-      <p>订阅与节点管理</p>
+      <p>{{ t('订阅与节点管理') }}</p>
 
       <p>{{ t('令牌保存在当前浏览器，请在可信设备上登录。') }}</p>
       <p
@@ -154,7 +192,8 @@ const currentPage = computed(
         {{ t('Token 无效或已变更，请重新输入。') }}
       </p>
       <label
-        >管理令牌<input
+        >{{ t('管理令牌')
+        }}<input
           v-model="token"
           name="access-token"
           type="password"
@@ -180,7 +219,7 @@ const currentPage = computed(
       @click.prevent="workspace?.focus()"
       >{{ t('跳至主内容') }}</a
     >
-    <aside>
+    <aside class="desktop-sidebar">
       <div
         class="brand console-brand"
         translate="no"
@@ -198,7 +237,7 @@ const currentPage = computed(
           :class="{ active: page === item.id }"
           :aria-label="t(item.label)"
           :aria-current="page === item.id ? 'page' : undefined"
-          @click="page = item.id"
+          @click="navigateTo(item.id)"
           ><component
             :is="item.icon"
             aria-hidden="true"
@@ -219,7 +258,7 @@ const currentPage = computed(
               :class="{ active: page === item.id }"
               :aria-label="t(item.label)"
               :aria-current="page === item.id ? 'page' : undefined"
-              @click="page = item.id"
+              @click="navigateTo(item.id)"
               ><component
                 :is="item.icon"
                 aria-hidden="true"
@@ -272,6 +311,80 @@ const currentPage = computed(
         </button>
       </footer>
     </aside>
+    <div class="mobile-navigation">
+      <nav
+        class="mobile-navigation-capsule"
+        :aria-label="t('主导航')"
+      >
+        <button
+          v-for="item in primaryNav"
+          :key="item.id"
+          type="button"
+          :class="{ active: page === item.id }"
+          :aria-label="t(item.label)"
+          :aria-current="page === item.id ? 'page' : undefined"
+          @click="navigateTo(item.id)"
+        >
+          <component
+            :is="item.icon"
+            :size="19"
+            aria-hidden="true"
+          />
+          <span>{{ t(item.shortLabel) }}</span>
+        </button>
+        <button
+          type="button"
+          :class="{ active: mobileAdvancedOpen || advancedNav.some((item) => item.id === page) }"
+          :aria-expanded="mobileAdvancedOpen"
+          aria-label="更多工具"
+          @click="mobileAdvancedOpen = !mobileAdvancedOpen"
+        >
+          <X
+            v-if="mobileAdvancedOpen"
+            :size="19"
+            aria-hidden="true"
+          />
+          <MoreHorizontal
+            v-else
+            :size="19"
+            aria-hidden="true"
+          />
+          <span>更多</span>
+        </button>
+      </nav>
+      <div
+        v-if="mobileAdvancedOpen"
+        class="mobile-navigation-menu"
+        role="menu"
+      >
+        <button
+          v-for="item in advancedNav"
+          :key="item.id"
+          type="button"
+          role="menuitem"
+          :class="{ active: page === item.id }"
+          @click="navigateTo(item.id)"
+        >
+          <component
+            :is="item.icon"
+            :size="17"
+            aria-hidden="true"
+          />
+          <span>{{ t(item.label) }}</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          class="mobile-signout"
+          @click="signOut"
+        >
+          <X
+            :size="17"
+            aria-hidden="true"
+          /><span>{{ t('退出登录') }}</span>
+        </button>
+      </div>
+    </div>
 
     <main
       id="workspace"
@@ -333,10 +446,11 @@ const currentPage = computed(
         >{{ translateMessage(notice) }}</div
       >
 
-      <AsyncPanel
-        v-if="page === 'subscriptions'"
-        key="subscriptions"
-        :loader="panels.subscriptions"
+      <StewardWorkbench
+        v-if="
+          page === 'subscriptions' || page === 'policies' || page === 'pool' || page === 'publish'
+        "
+        :initial-mode="stewardMode"
       />
       <AsyncPanel
         v-else-if="page === 'governance'"

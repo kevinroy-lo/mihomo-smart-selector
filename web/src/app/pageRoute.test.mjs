@@ -7,6 +7,9 @@ test('subscriptions is the canonical default and all existing deep links still r
   assert.equal(parsePage('#/governance'), 'governance')
   for (const page of [
     'subscriptions',
+    'policies',
+    'pool',
+    'publish',
     'scan',
     'monitor',
     'connectivity',

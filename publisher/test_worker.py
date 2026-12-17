@@ -30,7 +30,7 @@ class Checks(unittest.TestCase):
         nodes=entries(RAW,'a');s={};st=dict(nodes={},sources={'a':s});e={}
         for i in range(10):record(s,e,'base',None,NOW)
         self.assertFalse(s)
-        for i in range(6):record(s,e,'base',0,NOW)
+        for i in range(30):record(s,e,'base',0,NOW)
         self.assertFalse(schedule(nodes,st,NOW+899));self.assertEqual(len(schedule(nodes,st,NOW+900)),1)
         record(s,e,'base',0,NOW+900);self.assertEqual(s['until'],NOW+2700)
         for t in [NOW+2700,NOW+3300]:record(s,e,'base',100,t)
@@ -63,6 +63,38 @@ class Checks(unittest.TestCase):
         self.assertEqual(len(fresh),12);self.assertGreater(old,0);self.assertGreater(services,0)
     def test_budget(self):
         st={'nodes':{},'sources':{'a':{},'b':{}}};n={str(i):('a' if i else 'b',{},'') for i in range(100)};q=schedule(n,st,NOW);self.assertEqual(len(q),12);self.assertIn(('0','base'),q)
+    def test_default_policies_are_materialized(self):
+        with tempfile.TemporaryDirectory() as d:
+            rows=load_policies(Path(d))
+            self.assertEqual([row['id'] for row in rows],['ALL','AI','YOUTUBE','SPOTIFY','US','HK','JP','SG'])
+            self.assertTrue(all(row['per_source']==6 for row in rows))
+            saved=json.loads((Path(d)/'managed'/'policies.json').read_text())
+            self.assertEqual(saved['policies'],rows)
+    def test_invalid_policies_preserve_last_publication(self):
+        with tempfile.TemporaryDirectory() as d:
+            managed=Path(d)/'managed';managed.mkdir()
+            (managed/'policies.json').write_text('{"policies":[{"id":"ALL","enabled":true,"name":"bad","region":"","services":["invalid"],"keep":24,"per_source":6,"batch_size":12}]}')
+            (Path(d)/'current.json').write_text('{"old":"valid"}')
+            called=[]
+            result=tick(Path(d),CFG,NOW,lambda _:called.append('fetch') or RAW,Fake)
+            self.assertIsNone(result)
+            self.assertEqual((Path(d)/'current.json').read_text(),'{"old":"valid"}')
+            self.assertEqual(called,[])
+    def test_manual_batch_shares_tick_budget(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            folder=Path(d);managed=folder/'managed';managed.mkdir()
+            (managed/'policies.json').write_text(json.dumps({'policies':DEFAULT_POLICIES}))
+            (managed/'run-request.json').write_text('{"policy_id":"ALL"}')
+            with patch('worker.apply_jobs',wraps=apply_jobs) as measured:
+                result=tick(folder,CFG,NOW,lambda _:RAW,Fake,budget=12)
+            self.assertIsNotNone(result)
+            planned=sum(len(call.args[3]) for call in measured.call_args_list)
+            self.assertLessEqual(planned,12)
+            batch=json.loads((managed/'batch.json').read_text())
+            self.assertEqual(batch['status'],'completed')
+            self.assertEqual(batch['total'],3)
+            self.assertEqual(planned,12)
     def test_wait_for_loaded_nodes(self):
         from unittest.mock import patch,Mock
         proc=Mock();proc.poll.return_value=None

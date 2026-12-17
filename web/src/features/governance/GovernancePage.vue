@@ -224,7 +224,10 @@ function diagnosticsKey(event: KeyboardEvent, index: number) {
       </button>
     </div>
     <template v-else>
-      <section class="gov-summary" aria-label="治理概况">
+      <section
+        class="gov-summary"
+        aria-label="治理概况"
+      >
         <article class="gov-panel">
           <h2>健康节点</h2>
           <strong class="gov-summary-number good">{{ count(snapshot.summary.healthy) }}</strong>
@@ -236,129 +239,147 @@ function diagnosticsKey(event: KeyboardEvent, index: number) {
           <p class="gov-muted">节点记录 {{ count(snapshot.summary.nodes) }}</p>
         </article>
       </section>
-      <div v-if="queueWarning" class="gov-notice gov-warning" role="status">{{ queueWarning }}</div>
+      <div
+        v-if="queueWarning"
+        class="gov-notice gov-warning"
+        role="status"
+        >{{ queueWarning }}</div
+      >
       <details class="gov-runtime">
         <summary>运行详情 <span>队列与 Open-Box 后台</span></summary>
         <div class="gov-runtime-grid">
-          <div><span>待处理</span><strong>{{ count(snapshot.queue.pending) }}</strong></div>
-          <div><span>验证中</span><strong>{{ count(snapshot.queue.running) }}</strong></div>
-          <div><span>已延后</span><strong>{{ count(snapshot.queue.deferred) }}</strong></div>
-          <div><span>Open-Box 后台</span><strong>{{ snapshot.queue.openbox_background == null ? '未上报' : count(snapshot.queue.openbox_background) }}</strong></div>
+          <div
+            ><span>待处理</span><strong>{{ count(snapshot.queue.pending) }}</strong></div
+          >
+          <div
+            ><span>验证中</span><strong>{{ count(snapshot.queue.running) }}</strong></div
+          >
+          <div
+            ><span>已延后</span><strong>{{ count(snapshot.queue.deferred) }}</strong></div
+          >
+          <div
+            ><span>Open-Box 后台</span
+            ><strong>{{
+              snapshot.queue.openbox_background == null
+                ? '未上报'
+                : count(snapshot.queue.openbox_background)
+            }}</strong></div
+          >
         </div>
       </details>
       <section class="gov-workbench">
-          <div class="gov-between">
-            <p class="gov-muted">仅管理候选与推荐，不代表生产选路已联动。</p>
-            <details class="gov-tools">
-              <summary>更多操作</summary>
-              <div class="gov-tools-menu">
-                <button
-                  class="gov-button"
-                  :disabled="!writable || !snapshot.enabled"
-                  @click="reconcile"
-                  ><RefreshCw
-                    :size="16"
-                    :class="{ 'gov-spinning': busy === 'reconcile' }"
-                    aria-hidden="true"
-                  />{{ busy === 'reconcile' ? '提交中…' : '重新发现来源' }}</button
-                >
-                <span>低频维护操作</span>
-              </div>
-            </details>
-          </div>
-          <div
-            class="gov-tabs"
-            role="tablist"
-            aria-label="高级管理视图"
+        <div class="gov-between">
+          <p class="gov-muted">仅管理候选与推荐，不代表生产选路已联动。</p>
+          <details class="gov-tools">
+            <summary>更多操作</summary>
+            <div class="gov-tools-menu">
+              <button
+                class="gov-button"
+                :disabled="!writable || !snapshot.enabled"
+                @click="reconcile"
+                ><RefreshCw
+                  :size="16"
+                  :class="{ 'gov-spinning': busy === 'reconcile' }"
+                  aria-hidden="true"
+                />{{ busy === 'reconcile' ? '提交中…' : '重新发现来源' }}</button
+              >
+              <span>低频维护操作</span>
+            </div>
+          </details>
+        </div>
+        <div
+          class="gov-tabs"
+          role="tablist"
+          aria-label="高级管理视图"
+        >
+          <button
+            v-for="(tab, index) in tabs"
+            :id="`gov-tab-${tab.id}`"
+            :key="tab.id"
+            class="gov-tab"
+            role="tab"
+            :aria-selected="activeTab === tab.id"
+            :aria-controls="`gov-panel-${tab.id}`"
+            :tabindex="activeTab === tab.id ? 0 : -1"
+            @click="activeTab = tab.id"
+            @keydown="tabKey($event, index)"
+            >{{ tab.label }}</button
           >
-            <button
-              v-for="(tab, index) in tabs"
-              :id="`gov-tab-${tab.id}`"
-              :key="tab.id"
-              class="gov-tab"
-              role="tab"
-              :aria-selected="activeTab === tab.id"
-              :aria-controls="`gov-panel-${tab.id}`"
-              :tabindex="activeTab === tab.id ? 0 : -1"
-              @click="activeTab = tab.id"
-              @keydown="tabKey($event, index)"
-              >{{ tab.label }}</button
-            >
-          </div>
+        </div>
+        <div
+          :id="`gov-panel-${activeTab}`"
+          class="gov-tab-panel"
+          role="tabpanel"
+          :aria-labelledby="`gov-tab-${activeTab}`"
+          tabindex="0"
+        >
+          <GovernanceSources
+            v-if="activeTab === 'sources'"
+            :subscriptions="snapshot.subscriptions"
+            :now="now"
+            @candidates="openCandidates"
+          />
+          <GovernanceEvents
+            v-else-if="activeTab === 'events'"
+            :events="snapshot.events"
+          />
           <div
-            :id="`gov-panel-${activeTab}`"
-            class="gov-tab-panel"
-            role="tabpanel"
-            :aria-labelledby="`gov-tab-${activeTab}`"
-            tabindex="0"
+            v-else
+            class="gov-diagnostics"
           >
-            <GovernanceSources
-              v-if="activeTab === 'sources'"
-              :subscriptions="snapshot.subscriptions"
-              :now="now"
-              @candidates="openCandidates"
-            />
-            <GovernanceEvents
-              v-else-if="activeTab === 'events'"
-              :events="snapshot.events"
-            />
             <div
-              v-else
-              class="gov-diagnostics"
+              class="gov-segments"
+              role="tablist"
+              aria-label="诊断视图"
             >
-              <div
-                class="gov-segments"
-                role="tablist"
-                aria-label="诊断视图"
+              <button
+                v-for="(view, index) in diagnosticsTabs"
+                :id="`gov-diag-tab-${view.id}`"
+                :key="view.id"
+                class="gov-segment"
+                role="tab"
+                :aria-selected="diagnosticsTab === view.id"
+                :aria-controls="`gov-diag-panel-${view.id}`"
+                :tabindex="diagnosticsTab === view.id ? 0 : -1"
+                @click="diagnosticsTab = view.id"
+                @keydown="diagnosticsKey($event, index)"
+                >{{ view.label }}</button
               >
-                <button
-                  v-for="(view, index) in diagnosticsTabs"
-                  :id="`gov-diag-tab-${view.id}`"
-                  :key="view.id"
-                  class="gov-segment"
-                  role="tab"
-                  :aria-selected="diagnosticsTab === view.id"
-                  :aria-controls="`gov-diag-panel-${view.id}`"
-                  :tabindex="diagnosticsTab === view.id ? 0 : -1"
-                  @click="diagnosticsTab = view.id"
-                  @keydown="diagnosticsKey($event, index)"
-                  >{{ view.label }}</button
-                >
-              </div>
-              <div
-                :id="`gov-diag-panel-${diagnosticsTab}`"
-                class="gov-diag-panel"
-                role="tabpanel"
-                :aria-labelledby="`gov-diag-tab-${diagnosticsTab}`"
-                tabindex="0"
-              >
-                <GovernanceCandidates
-                  v-if="diagnosticsTab === 'candidates'"
-                  :nodes="snapshot.nodes"
-                  :subscriptions="snapshot.subscriptions"
-                  :initial-source="candidateSource"
-                  :now="now"
-                  :busy="busy"
-                  :can-probe="canProbe"
-                  @probe="probe"
-                />
-                <GovernancePolicies
-                  v-else-if="diagnosticsTab === 'policies'"
-                  :data="snapshot"
-                  :busy="busy"
-                  :editable="writable"
-                  :save="savePolicies"
-                />
-                <GovernanceBudget
-                  v-else
-                  :data="snapshot"
-                  :busy="busy"
-                  :editable="!readError && online"
-                  :save="saveSettings"
-                />
-              </div>
+            </div>
+            <div
+              :id="`gov-diag-panel-${diagnosticsTab}`"
+              class="gov-diag-panel"
+              role="tabpanel"
+              :aria-labelledby="`gov-diag-tab-${diagnosticsTab}`"
+              tabindex="0"
+            >
+              <GovernanceCandidates
+                v-if="diagnosticsTab === 'candidates'"
+                :nodes="snapshot.nodes"
+                :subscriptions="snapshot.subscriptions"
+                :initial-source="candidateSource"
+                :now="now"
+                :busy="busy"
+                :can-probe="canProbe"
+                @probe="probe"
+              />
+              <GovernancePolicies
+                v-else-if="diagnosticsTab === 'policies'"
+                :data="snapshot"
+                :busy="busy"
+                :editable="writable"
+                :save="savePolicies"
+              />
+              <GovernanceBudget
+                v-else
+                :data="snapshot"
+                :busy="busy"
+                :editable="!readError && online"
+                :save="saveSettings"
+              />
             </div>
           </div>
+        </div>
       </section>
     </template>
   </div>

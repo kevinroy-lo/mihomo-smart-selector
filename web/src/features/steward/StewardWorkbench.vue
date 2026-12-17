@@ -1,0 +1,781 @@
+<script setup lang="ts">
+import { computed, watch } from 'vue'
+import {
+  Check,
+  CirclePause,
+  CirclePlay,
+  Clipboard,
+  Clock3,
+  Copy,
+  Gauge,
+  Layers3,
+  ListFilter,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Rss,
+  Search,
+  Send,
+  SlidersHorizontal,
+  Trash2,
+  Wifi,
+  X,
+} from '@lucide/vue'
+import { useStewardWorkbench } from './useStewardWorkbench'
+import { regions, services, type WorkbenchMode } from './types'
+import './steward.css'
+
+const props = defineProps<{ initialMode: WorkbenchMode }>()
+const state = useStewardWorkbench()
+const {
+  mode,
+  policyBoard,
+  poolBoard,
+  feed,
+  loading,
+  saving,
+  fault,
+  notice,
+  search,
+  sourceFilter,
+  selectedPolicy,
+  policyDrawer,
+  sourceDrawer,
+  closeSource,
+  confirmation,
+  settleConfirmation,
+  sourceDraft,
+  policyDraft,
+  filteredSources,
+  enabledSources,
+  issues,
+  activeBatch,
+  selectedPolicyName,
+  manualLink,
+  publishFresh,
+  refresh,
+  resetSource,
+  mutateSource,
+  openPolicy,
+  addPolicy,
+  closePolicy,
+  removePolicy,
+  savePolicyDraft,
+  runPolicy,
+  copyLink,
+  formatTime,
+  status,
+} = state
+watch(
+  () => props.initialMode,
+  (value) => {
+    mode.value = value
+  },
+  { immediate: true },
+)
+const batchPercent = computed(() => {
+  const batch = activeBatch.value
+  if (!batch?.total) return 0
+  return Math.round(((batch.completed || 0) / batch.total) * 100)
+})
+const selectedPool = computed(() => {
+  const filter = selectedPolicy.value
+  return (poolBoard.value?.nodes || []).filter((node) => !filter || node.policies.includes(filter))
+})
+function navigate(next: WorkbenchMode) {
+  mode.value = next
+  if (window.location.hash !== '#/' + next) window.location.hash = '#/' + next
+}
+function toggleService(service: string) {
+  const index = policyDraft.services.indexOf(service)
+  if (index >= 0) policyDraft.services.splice(index, 1)
+  else policyDraft.services.push(service)
+}
+function submitSource() {
+  if (!sourceDraft.name.trim() || (!state.editingSource.value && !sourceDraft.url.trim())) {
+    fault.value = '请填写来源名称和 HTTPS 订阅地址。'
+    return
+  }
+  void mutateSource(state.editingSource.value ? 'edit' : 'add')
+}
+function newPolicy() {
+  policyDraft.id = ''
+  policyDraft.name = ''
+  policyDraft.region = ''
+  policyDraft.services = []
+  policyDraft.keep = 6
+  policyDraft.per_source = 6
+  policyDraft.batch_size = 12
+  policyDraft.enabled = true
+  addPolicy()
+}
+function resetSourceFilters() {
+  sourceFilter.value = 'all'
+  search.value = ''
+}
+function runSelectedPolicy(id: string) {
+  selectedPolicy.value = id
+  void runPolicy(id)
+}
+</script>
+
+<template>
+  <Teleport to="body">
+    <div
+      v-if="confirmation"
+      class="confirm-layer"
+      role="presentation"
+      @click.self="settleConfirmation(false)"
+    >
+      <section
+        class="confirm-card"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirm-title"
+      >
+        <span class="confirm-icon"
+          ><Trash2
+            :size="18"
+            aria-hidden="true"
+        /></span>
+        <div class="confirm-copy">
+          <h2 id="confirm-title">{{ confirmation.title }}</h2>
+          <p>{{ confirmation.message }}</p>
+        </div>
+        <footer>
+          <button
+            type="button"
+            @click="settleConfirmation(false)"
+            >取消</button
+          >
+          <button
+            type="button"
+            class="danger-confirm"
+            @click="settleConfirmation(true)"
+            >确认</button
+          >
+        </footer>
+      </section>
+    </div>
+  </Teleport>
+
+  <section class="steward-workbench">
+    <div class="steward-toolbar">
+      <div class="steward-context">
+        <span
+          class="steward-context-dot"
+          :class="{ offline: !feed || !publishFresh }"
+        />
+        <span>{{ publishFresh ? '发布正常' : '等待可用节点' }}</span>
+        <small>最近更新 {{ formatTime(feed?.at) }}</small>
+      </div>
+      <button
+        class="steward-refresh"
+        :disabled="loading"
+        title="刷新状态"
+        aria-label="刷新状态"
+        @click="refresh"
+      >
+        <RefreshCw
+          :size="16"
+          :class="{ spinning: loading }"
+        />
+      </button>
+    </div>
+
+    <div
+      v-if="fault"
+      class="steward-alert error"
+      role="alert"
+      >{{ fault }}</div
+    >
+    <div
+      v-if="notice"
+      class="steward-alert success"
+      role="status"
+      ><Check :size="16" />{{ notice }}</div
+    >
+
+    <template v-if="mode === 'subscriptions'">
+      <div class="steward-heading-row">
+        <div
+          ><p class="eyebrow">SOURCES</p><h2>订阅源</h2
+          ><p>所有上游先进入 Steward，再由策略批次筛选出可发布节点。</p></div
+        >
+        <button
+          class="steward-primary"
+          :disabled="loading"
+          @click="resetSource()"
+          ><Plus :size="16" />添加订阅</button
+        >
+      </div>
+      <div class="steward-metrics">
+        <article
+          ><span>启用来源</span><strong>{{ enabledSources.length }}</strong
+          ><small>共 {{ state.sources.value.length }} 个来源</small></article
+        >
+        <article
+          ><span>需关注</span
+          ><strong :class="{ warning: issues.length }">{{ issues.length }}</strong
+          ><small>拉取失败或没有通过节点</small></article
+        >
+        <article
+          ><span>已发布节点</span><strong>{{ feed?.total ?? '—' }}</strong
+          ><small>{{ publishFresh ? '当前发布仍在有效期' : '等待新的发布' }}</small></article
+        >
+        <article
+          ><span>最近发布</span><strong class="metric-time">{{ formatTime(feed?.at) }}</strong
+          ><small>Open-Box 消费同一份输出</small></article
+        >
+      </div>
+      <section class="steward-panel source-panel">
+        <div class="panel-header">
+          <div
+            class="segmented"
+            role="group"
+            aria-label="订阅源筛选"
+          >
+            <button
+              :class="{ selected: sourceFilter === 'all' }"
+              @click="sourceFilter = 'all'"
+              >全部 <b>{{ state.sources.value.length }}</b></button
+            >
+            <button
+              :class="{ selected: sourceFilter === 'issues' }"
+              @click="sourceFilter = 'issues'"
+              >需关注 <b>{{ issues.length }}</b></button
+            >
+            <button
+              :class="{ selected: sourceFilter === 'off' }"
+              @click="sourceFilter = 'off'"
+              >已停用 <b>{{ state.sources.value.length - enabledSources.length }}</b></button
+            >
+          </div>
+          <label class="steward-search"
+            ><Search :size="15" /><input
+              v-model="search"
+              type="search"
+              placeholder="搜索名称或域名"
+              aria-label="搜索订阅源"
+          /></label>
+        </div>
+        <div
+          v-if="!filteredSources.length"
+          class="steward-empty"
+          ><Rss :size="24" /><strong>{{
+            state.sources.value.length ? '没有符合条件的来源' : '还没有添加订阅源'
+          }}</strong
+          ><button
+            v-if="state.sources.value.length"
+            @click="resetSourceFilters"
+            >查看全部</button
+          ><button
+            v-else
+            class="steward-primary"
+            @click="resetSource()"
+            >添加第一个订阅</button
+          ></div
+        >
+        <div
+          v-else
+          class="source-grid"
+        >
+          <article
+            v-for="source in filteredSources"
+            :key="source.id"
+            class="source-card"
+          >
+            <header
+              ><span class="source-icon"><Rss :size="18" /></span
+              ><div class="source-title"
+                ><strong>{{ source.name }}</strong
+                ><small>{{ source.host }}</small></div
+              ><span
+                class="status-chip"
+                :class="
+                  status(source) === '可用'
+                    ? 'good'
+                    : status(source) === '需关注' || status(source) === '更新失败'
+                      ? 'warning'
+                      : ''
+                "
+                ><i />{{ status(source) }}</span
+              ></header
+            >
+            <template v-if="source.stats && source.enabled">
+              <div class="source-reading"
+                ><span
+                  >基础检测 <b>{{ source.stats.Healthy }}</b> / {{ source.stats.Candidates }}</span
+                ><small
+                  >{{
+                    source.stats.Candidates
+                      ? Math.round((source.stats.Healthy / source.stats.Candidates) * 100)
+                      : 0
+                  }}%</small
+                ></div
+              >
+              <progress
+                :max="source.stats.Candidates || 1"
+                :value="source.stats.Healthy"
+                aria-label="基础检测通过比例"
+              />
+              <small
+                v-if="source.stats.Errors"
+                class="warning-text"
+                >连续 {{ source.stats.Errors }} 次更新失败</small
+              >
+              <small
+                v-else
+                class="muted-text"
+                >上次拉取 {{ formatTime(source.stats.At) }}</small
+              >
+            </template>
+            <p
+              v-else
+              class="source-note"
+              >{{ source.enabled ? '等待后台同步与分批测速' : '已保留地址，暂不参与筛选' }}</p
+            >
+            <footer class="source-actions"
+              ><button @click="resetSource(source)"><Pencil :size="14" />编辑</button
+              ><button
+                v-if="source.enabled"
+                :disabled="saving"
+                @click="mutateSource('refresh', source)"
+                ><RefreshCw :size="14" />更新</button
+              ><button
+                :disabled="saving"
+                @click="mutateSource('edit', source, true)"
+                ><component
+                  :is="source.enabled ? CirclePause : CirclePlay"
+                  :size="15"
+                />{{ source.enabled ? '停用' : '启用' }}</button
+              ><button
+                class="danger-action"
+                :disabled="saving"
+                @click="mutateSource('remove', source)"
+                ><Trash2 :size="14" />删除</button
+              ></footer
+            >
+          </article>
+        </div>
+      </section>
+    </template>
+
+    <template v-else-if="mode === 'policies'">
+      <div class="steward-heading-row"
+        ><div
+          ><p class="eyebrow">PROBE POLICIES</p><h2>策略测速</h2
+          ><p>每次只执行一个小批次，共用后台测速预算，结果进入高可用节点池。</p></div
+        ><button
+          class="steward-primary"
+          :disabled="saving || !!activeBatch"
+          @click="newPolicy()"
+          ><Plus :size="16" />新建策略</button
+        ></div
+      >
+      <section
+        class="batch-strip"
+        :class="{ running: activeBatch }"
+        ><div class="batch-icon"><Gauge :size="20" /></div
+        ><div class="batch-copy"
+          ><strong>{{
+            activeBatch ? `正在测试「${selectedPolicyName}」` : '没有运行中的手动批次'
+          }}</strong
+          ><small>{{
+            activeBatch
+              ? `已完成 ${activeBatch.completed || 0} / ${activeBatch.total || 0} 项，后台仍会继续常规巡检。`
+              : '选择一条策略开始按批次复测，避免一次性打满节点和网络。'
+          }}</small></div
+        ><div
+          v-if="activeBatch"
+          class="batch-progress"
+          ><b>{{ batchPercent }}%</b
+          ><progress
+            max="100"
+            :value="batchPercent" /></div
+        ><button
+          v-if="!activeBatch"
+          class="steward-outline"
+          :disabled="!policyBoard?.policies.length || saving"
+          @click="runPolicy()"
+          ><Play :size="15" />开始测速</button
+        ></section
+      >
+      <section class="policy-grid"
+        ><article
+          v-for="policy in policyBoard?.policies || []"
+          :key="policy.id"
+          class="policy-card"
+          :class="{ disabled: !policy.enabled, selected: selectedPolicy === policy.id }"
+          ><header
+            ><div
+              ><span class="policy-id">{{ policy.id }}</span
+              ><strong>{{ policy.name }}</strong></div
+            ><span
+              class="status-chip"
+              :class="policy.enabled ? 'good' : ''"
+              ><i />{{ policy.enabled ? '启用' : '停用' }}</span
+            ></header
+          ><div class="policy-tags"
+            ><span v-if="policy.region">{{ policy.region }}</span
+            ><span
+              v-for="service in policy.services"
+              :key="service"
+              >{{ service }}</span
+            ><span v-if="!policy.region && !policy.services.length">全局候选</span></div
+          ><dl
+            ><div
+              ><dt>保留</dt><dd>{{ policy.keep }} 个</dd></div
+            ><div
+              ><dt>单源上限</dt><dd>{{ policy.per_source }} 个</dd></div
+            ><div
+              ><dt>每批</dt><dd>{{ policy.batch_size }} 项</dd></div
+            ></dl
+          ><footer
+            ><button
+              @click="runSelectedPolicy(policy.id)"
+              :disabled="saving || !!activeBatch || !policy.enabled"
+              ><Play :size="14" />测速</button
+            ><button @click="openPolicy(policy)"><Pencil :size="14" />编辑</button
+            ><button
+              v-if="policy.id !== 'ALL'"
+              class="danger-action"
+              @click="removePolicy(policy.id)"
+              ><Trash2 :size="14" />删除</button
+            ></footer
+          ></article
+        ></section
+      >
+    </template>
+
+    <template v-else-if="mode === 'pool'">
+      <div class="steward-heading-row"
+        ><div
+          ><p class="eyebrow">AVAILABLE POOL</p><h2>高可用节点</h2
+          ><p
+            >这里只显示有新鲜基础成功证据的脱敏节点。原始地址、凭据和订阅密钥不会进入面板。</p
+          ></div
+        ><div class="heading-meta"
+          ><Clock3 :size="15" />更新于 {{ formatTime(poolBoard?.at) }}</div
+        ></div
+      >
+      <div class="pool-toolbar"
+        ><div
+          class="segmented"
+          role="group"
+          aria-label="节点策略筛选"
+          ><button
+            :class="{ selected: !selectedPolicy }"
+            @click="selectedPolicy = ''"
+            >全部 <b>{{ poolBoard?.total || 0 }}</b></button
+          ><button
+            v-for="policy in policyBoard?.policies || []"
+            :key="policy.id"
+            :class="{ selected: selectedPolicy === policy.id }"
+            @click="selectedPolicy = policy.id"
+            >{{ policy.name }}</button
+          ></div
+        ><span class="muted-text"><Wifi :size="14" /> Steward 发布池</span></div
+      >
+      <section class="steward-panel pool-panel"
+        ><div
+          v-if="!selectedPool.length"
+          class="steward-empty"
+          ><Layers3 :size="24" /><strong>暂无符合策略的健康节点</strong
+          ><p>先刷新来源或启动一轮策略测速。</p></div
+        ><div
+          v-else
+          class="pool-table-wrap"
+          ><table class="pool-table"
+            ><thead
+              ><tr
+                ><th>节点</th><th>来源</th><th>地区</th><th>协议</th><th>延迟</th><th>成功率</th
+                ><th>策略</th><th>复测</th></tr
+              ></thead
+            ><tbody
+              ><tr
+                v-for="node in selectedPool"
+                :key="node.id"
+                ><td
+                  ><strong>{{ node.name }}</strong
+                  ><small class="mono">{{ node.id }}</small></td
+                ><td>{{ node.source }}</td
+                ><td
+                  ><span class="plain-chip">{{ node.region }}</span></td
+                ><td class="mono">{{ node.protocol }}</td
+                ><td class="mono">{{ node.delay_ms ? `${node.delay_ms} ms` : '—' }}</td
+                ><td class="mono">{{
+                  node.success_rate == null ? '—' : `${Math.round(node.success_rate * 100)}%`
+                }}</td
+                ><td
+                  ><span
+                    v-for="policy in node.policies"
+                    :key="policy"
+                    class="plain-chip"
+                    >{{ policy }}</span
+                  ></td
+                ><td
+                  ><button
+                    class="icon-action"
+                    title="复测将在下一批次执行"
+                    aria-label="复测节点"
+                    @click="navigate('policies')"
+                    ><RefreshCw :size="15" /></button></td></tr></tbody></table></div
+      ></section>
+    </template>
+
+    <template v-else>
+      <div class="steward-heading-row"
+        ><div
+          ><p class="eyebrow">OPEN-BOX OUTPUT</p><h2>发布到 Open-Box</h2
+          ><p>Open-Box 只拉取这条 Steward 输出，分流规则和运行时选路继续由 Open-Box 管理。</p></div
+        ><span
+          class="status-chip"
+          :class="publishFresh ? 'good' : 'warning'"
+          ><i />{{ publishFresh ? '发布有效' : '等待发布' }}</span
+        ></div
+      >
+      <section class="publish-hero steward-panel"
+        ><div class="publish-hero-icon"><Send :size="22" /></div
+        ><div
+          ><strong>{{ feed?.total ?? '—' }} 个高可用节点</strong
+          ><p
+            >ALL 高可用池 · {{ feed?.counts?.ALL ?? 0 }} 个节点通过发布闸门 · 有效至
+            {{ formatTime(feed?.expires) }}</p
+          ></div
+        ><button
+          class="steward-outline"
+          :disabled="loading"
+          @click="refresh"
+          ><RefreshCw :size="15" />刷新发布状态</button
+        ></section
+      >
+      <div class="publish-grid"
+        ><article class="publish-card"
+          ><header
+            ><div class="device-icon"><Layers3 :size="20" /></div
+            ><div><strong>Open-Box</strong><small>局域网 · Clash YAML</small></div></header
+          ><p>用于 Open-Box 上游订阅。导入后由 Open-Box 负责分流。</p
+          ><button
+            class="steward-primary"
+            @click="copyLink('openbox')"
+            ><Copy :size="15" />复制订阅地址</button
+          ></article
+        ><article class="publish-card"
+          ><header
+            ><div class="device-icon"><Clipboard :size="20" /></div
+            ><div><strong>小火箭</strong><small>Tailscale · Base64</small></div></header
+          ><p>提供同一批高可用节点的 Base64 输出。</p
+          ><button
+            class="steward-outline"
+            @click="copyLink('sr')"
+            ><Copy :size="15" />复制订阅地址</button
+          ></article
+        ></div
+      >
+      <section class="steward-panel publish-details"
+        ><div
+          ><span>最近生成</span><strong>{{ formatTime(feed?.at) }}</strong></div
+        ><div
+          ><span>节点总数</span><strong>{{ feed?.total ?? '—' }}</strong></div
+        ><div
+          ><span>冷却来源</span><strong>{{ feed?.cooling ?? '—' }}</strong></div
+        ><div
+          ><span>业务视图</span
+          ><strong>{{ Object.keys(feed?.counts || {}).length }} 个</strong></div
+        ></section
+      >
+      <p class="publish-note"
+        ><Wifi
+          :size="15"
+        />订阅地址包含访问密钥。复制后只交给需要导入的客户端，不要发布到公开页面。</p
+      >
+      <label
+        v-if="manualLink"
+        class="publish-manual"
+        >手动复制地址<input
+          readonly
+          :value="manualLink"
+          aria-label="手动复制订阅地址"
+          @click="($event.target as HTMLInputElement).select()"
+      /></label>
+    </template>
+
+    <div
+      v-if="sourceDrawer"
+      class="drawer-layer"
+      role="presentation"
+      @click.self="closeSource()"
+      ><section
+        class="steward-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="source-drawer-title"
+        ><header class="drawer-header"
+          ><div
+            ><p class="eyebrow">SOURCE</p
+            ><h2 id="source-drawer-title">{{
+              state.editingSource.value ? '编辑订阅源' : '添加订阅源'
+            }}</h2></div
+          ><button
+            class="icon-action"
+            aria-label="关闭"
+            @click="closeSource()"
+            ><X :size="18" /></button></header
+        ><div class="drawer-tabs"
+          ><span class="active">订阅</span><span>策略范围</span><span>高级</span></div
+        ><form
+          class="drawer-form"
+          @submit.prevent="submitSource"
+          ><label
+            >订阅名称<input
+              v-model="sourceDraft.name"
+              required
+              maxlength="48"
+              autofocus
+              placeholder="例如，家庭主订阅" /></label
+          ><label
+            >订阅链接<input
+              v-model="sourceDraft.url"
+              :required="!state.editingSource.value"
+              type="url"
+              inputmode="url"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="4096"
+              :placeholder="state.editingSource.value ? '留空保留原地址' : 'https://…'" /></label
+          ><p class="drawer-help"
+            >仅支持公网 HTTPS Clash / Mihomo YAML 直链。Steward 会先解析，再按批次验证。</p
+          ><label
+            v-if="state.editingSource.value"
+            class="switch-line"
+            ><input
+              v-model="sourceDraft.enabled"
+              type="checkbox"
+            /><span>参与筛选和发布</span></label
+          ></form
+        ><footer class="drawer-footer"
+          ><button
+            type="button"
+            :disabled="saving"
+            @click="closeSource()"
+            >取消</button
+          ><button
+            class="steward-primary"
+            :disabled="saving"
+            @click="submitSource"
+            >{{ saving ? '保存中…' : '保存订阅' }}</button
+          ></footer
+        ></section
+      ></div
+    >
+
+    <div
+      v-if="policyDrawer"
+      class="drawer-layer"
+      role="presentation"
+      @click.self="closePolicy()"
+      ><section
+        class="steward-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="policy-drawer-title"
+        ><header class="drawer-header"
+          ><div
+            ><p class="eyebrow">PROBE POLICY</p
+            ><h2 id="policy-drawer-title">{{
+              policyDraft.id ? '编辑测速策略' : '新建测速策略'
+            }}</h2></div
+          ><button
+            class="icon-action"
+            aria-label="关闭"
+            @click="closePolicy()"
+            ><X :size="18" /></button></header
+        ><div class="drawer-tabs"
+          ><span class="active">策略</span><span>测试目标</span><span>高级</span></div
+        ><form
+          class="drawer-form"
+          @submit.prevent="savePolicyDraft"
+          ><div class="form-grid"
+            ><label
+              >策略标识<input
+                v-model="policyDraft.id"
+                :disabled="policyDraft.id === 'ALL'"
+                required
+                maxlength="16"
+                placeholder="例如 AI" /></label
+            ><label
+              >显示名称<input
+                v-model="policyDraft.name"
+                required
+                maxlength="32"
+                placeholder="例如 AI 通用" /></label></div
+          ><label
+            >地区范围<select v-model="policyDraft.region"
+              ><option
+                v-for="region in regions"
+                :key="region"
+                :value="region"
+                >{{ region || '全部地区' }}</option
+              ></select
+            ></label
+          ><fieldset
+            ><legend>服务测试目标</legend
+            ><div class="service-pills"
+              ><button
+                v-for="[id, label] in services"
+                :key="id"
+                type="button"
+                :class="{ selected: policyDraft.services.includes(id) }"
+                @click="toggleService(id)"
+                ><Check
+                  v-if="policyDraft.services.includes(id)"
+                  :size="13"
+                />{{ label }}</button
+              ></div
+            ></fieldset
+          ><div class="form-grid three"
+            ><label
+              >保留节点<input
+                v-model.number="policyDraft.keep"
+                type="number"
+                min="1"
+                max="128" /></label
+            ><label
+              >单源上限<input
+                v-model.number="policyDraft.per_source"
+                type="number"
+                min="1"
+                max="32" /></label
+            ><label
+              >每批测试<input
+                v-model.number="policyDraft.batch_size"
+                type="number"
+                min="1"
+                max="100" /></label></div
+          ><label class="switch-line"
+            ><input
+              v-model="policyDraft.enabled"
+              type="checkbox"
+            /><span>启用这条策略</span></label
+          ><p class="drawer-help"
+            >ALL 必须保留，用于保护 Open-Box
+            输出。业务和地区策略只影响筛选与展示，不会把空策略发布出去。</p
+          ></form
+        ><footer class="drawer-footer"
+          ><button
+            :disabled="saving"
+            @click="closePolicy()"
+            >取消</button
+          ><button
+            class="steward-primary"
+            :disabled="saving"
+            @click="savePolicyDraft"
+            >{{ saving ? '保存中…' : '保存策略' }}</button
+          ></footer
+        ></section
+      ></div
+    >
+  </section>
+</template>

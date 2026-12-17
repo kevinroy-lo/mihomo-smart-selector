@@ -17,6 +17,10 @@ func (s *Server) route(writer http.ResponseWriter, request *http.Request) {
 	switch {
 	case request.URL.Path == "/api/v1/subscriptions/sources" || request.URL.Path == "/api/v1/subscriptions/links":
 		s.manageSources(writer, request)
+	case request.URL.Path == "/api/v1/policies" || strings.HasPrefix(request.URL.Path, "/api/v1/policies/"):
+		s.managePolicies(writer, request)
+	case request.URL.Path == "/api/v1/pool" && request.Method == http.MethodGet:
+		s.listPool(writer, request)
 	case strings.HasPrefix(request.URL.Path, "/sub/v1/") || request.URL.Path == "/api/v1/subscriptions":
 		s.subscription(writer, request)
 	case request.URL.Path == "/api/v1/governance" || strings.HasPrefix(request.URL.Path, "/api/v1/governance/"):

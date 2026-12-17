@@ -86,7 +86,7 @@ def record(source,e,service,ms,now):
     row.update(at=now,ms=ms,fail=0 if ms>0 else row.get('fail',0)+1)
     if service!='base':return
     e['samples']=(e.get('samples',[])+[ms])[-12:]
-    window=source['window']=(source.get('window',[])+[int(ms>0)])[-12:]
+    window=source['window']=(source.get('window',[])+[int(ms>0)])[-30:]
     if source.get('level',0):
         source['recovered']=source.get('recovered',0)+1 if ms>0 else 0
         if source['recovered']>=2:
@@ -158,3 +158,141 @@ def publish(nodes,state,now,required=('ALL',),limit=6):
         names.add(name);proxy=dict(p,name=name);sr.append(normalize(proxy));clash.append('  - '+json.dumps(proxy,ensure_ascii=False))
     body='proxies:\n'+'\n'.join(clash)+'\n'
     return dict(at=now,expires=expiry,counts=counts,total=len(sr),cooling=sum(bool(s.get('level')) for s in state['sources'].values()),openbox=body,sr=base64.b64encode(('\n'.join(sr)+'\n').encode()).decode())
+
+
+def policy_matches(policy, region, evidence, now):
+    """Return whether a node has the evidence required by one publish policy."""
+    wanted_region = str(policy.get('region') or '').upper()
+    if wanted_region and wanted_region != str(region or '').upper():
+        return False
+    services = tuple(str(item).lower() for item in policy.get('services') or ())
+    return all(valid(evidence, service, now) for service in services)
+
+
+def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6, policies=None):
+    # A policy document is deliberately an optional overlay. Existing source
+    # configurations keep their legacy labels until the operator saves the new
+    # policy page, which makes the rollout backwards compatible.
+    policy_specs = []
+    if policies:
+        for item in policies:
+            if not item.get('enabled', True):
+                continue
+            policy_id = str(item.get('id') or '').upper()
+            if not policy_id:
+                continue
+            policy_specs.append({
+                'id': policy_id,
+                'name': str(item.get('name') or policy_id),
+                'keep': max(1, int(item.get('keep') or limit)),
+                'per_source': max(1, int(item.get('per_source') or 1)),
+                'region': str(item.get('region') or '').upper(),
+                'services': [str(service).lower() for service in item.get('services') or []],
+            })
+        required_labels = tuple(str(item).upper() for item in required if item)
+        if not required_labels:
+            required_labels = tuple(item['id'] for item in policy_specs)
+    else:
+        required_labels = tuple(required)
+
+    records = {}
+    for key, (sid, p, region) in sorted(nodes.items()):
+        e = state['nodes'].get(key, {})
+        source = state['sources'][sid]
+        if source.get('level') or not current_base(source, e, now):
+            continue
+        labels = ['ALL'] + ([region] if region else []) + [k.upper() for k in SERVICES if valid(e, k, now)]
+        if all(valid(e, k, now) for k in AI):
+            labels.append('AI')
+        rec = records.setdefault(ident(p), {'rows': [], 'tags': set(), 'policy_tags': set()})
+        policy_tags = {item['id'] for item in policy_specs if policy_matches(item, region, e, now)}
+        rec['rows'].append((rank(e), sid, key, e, frozenset(labels), frozenset(policy_tags)))
+        rec['tags'].update(labels)
+        rec['policy_tags'].update(policy_tags)
+
+    pools = {}
+    limits = {}
+    caps = {}
+    if policy_specs:
+        for item in policy_specs:
+            label = item['id']
+            limits[label] = item['keep']
+            caps[label] = item['per_source']
+        for fp, rec in records.items():
+            for label in rec['policy_tags']:
+                rows = [row for row in rec['rows'] if label in row[5]]
+                if not rows:
+                    continue
+                best = min(rows, key=lambda row: (row[0], row[2]))
+                pools.setdefault(label, []).append((best[0], fp, best[1], best[2]))
+    else:
+        for fp, rec in records.items():
+            best = min(rec['rows'], key=lambda row: (row[0], row[2]))
+            for label in rec['tags']:
+                pools.setdefault(label, []).append((best[0], fp, best[1], best[2]))
+                limits.setdefault(label, limit)
+                caps.setdefault(label, limit)
+
+    picked = {}
+    selected_keys = {}
+    for label, source_rows in pools.items():
+        rows = list(source_rows)
+        used = Counter()
+        chosen = []
+        while rows and len(chosen) < limits.get(label, limit):
+            index = min(range(len(rows)), key=lambda i: (used[rows[i][2]], rows[i][0], rows[i][1]))
+            _, fp, sid, key = rows.pop(index)
+            if fp in chosen or used[sid] >= caps.get(label, 1):
+                continue
+            chosen.append(fp)
+            used[sid] += 1
+            selected_keys.setdefault(label, {})[fp] = key
+        picked[label] = chosen
+
+    counts = {key: len(value) for key, value in picked.items()}
+    if not counts or any(not counts.get(key) for key in required_labels):
+        raise ValueError('incomplete')
+    expiry = now + 1200
+    clash = []
+    sr = []
+    names = set()
+    selection = []
+    for fp, rec in sorted(records.items()):
+        tags = [label for label in (limits if policy_specs else rec['tags']) if fp in picked.get(label, [])]
+        if not tags:
+            continue
+        selected_for_node = [selected_keys[label][fp] for label in tags]
+        key = selected_keys.get('ALL', {}).get(fp)
+        if key is None:
+            key = min(selected_for_node, key=lambda candidate: (rank(state['nodes'][candidate]), candidate))
+        proxy = nodes[key][1]
+        for tag in tags:
+            eligible = [row for row in rec['rows'] if (tag in row[5] if policy_specs else tag in row[4])]
+            if eligible:
+                expiry = min(expiry, max(label_expiry(row[3], tag) for row in eligible))
+        name = ''.join('[' + key + ']' for key in sorted(tags)) + ' ' + fp[:12]
+        if name in names:
+            raise ValueError('duplicate')
+        names.add(name)
+        selection.append(dict(fingerprint=fp, key=key, policies=sorted(tags)))
+        output = dict(proxy, name=name)
+        sr.append(normalize(output))
+        clash.append('  - ' + json.dumps(output, ensure_ascii=False))
+    body = 'proxies:\n' + '\n'.join(clash) + '\n'
+    snapshot = dict(
+        at=now,
+        expires=expiry,
+        counts=counts,
+        total=len(sr),
+        cooling=sum(bool(item.get('level')) for item in state['sources'].values()),
+        openbox=body,
+        sr=base64.b64encode(('\n'.join(sr) + '\n').encode()).decode(),
+    )
+    return snapshot, selection
+
+
+def publish_with_policies(nodes, state, now, required=('ALL',), limit=6, policies=None):
+    snapshot, _selection = publish_with_policies_details(
+        nodes, state, now, required=required, limit=limit, policies=policies
+    )
+    return snapshot

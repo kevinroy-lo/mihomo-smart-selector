@@ -1,10 +1,20 @@
 import os, time, json, secrets, tempfile, subprocess, fcntl, urllib.request as u, urllib.parse as url, yaml
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from pools import SERVICES,normalize,ident,publish,current_base,due,record,rank
+from pools import SERVICES, normalize, ident, publish, publish_with_policies_details, current_base, due, record, rank, valid
 import re, http.cookiejar
 from formats import parse_payload, singbox_outbound
 TARGETS={'base':('https://www.gstatic.com/generate_204',204),'youtube':('https://www.youtube.com/generate_204',204),'spotify':('https://open.spotify.com/',200),'chatgpt':('https://chatgpt.com/',200),'gemini':('https://gemini.google.com/',200),'claude':('https://claude.ai/robots.txt',200)}
+DEFAULT_POLICIES=[
+    dict(id='ALL',name='全局高可用',region='',services=[],keep=24,per_source=6,batch_size=12,enabled=True),
+    dict(id='AI',name='AI 通用',region='',services=['chatgpt','gemini','claude'],keep=6,per_source=6,batch_size=12,enabled=True),
+    dict(id='YOUTUBE',name='YouTube',region='',services=['youtube'],keep=6,per_source=6,batch_size=12,enabled=True),
+    dict(id='SPOTIFY',name='Spotify',region='',services=['spotify'],keep=6,per_source=6,batch_size=12,enabled=True),
+    dict(id='US',name='美国',region='US',services=[],keep=6,per_source=6,batch_size=12,enabled=True),
+    dict(id='HK',name='香港',region='HK',services=[],keep=6,per_source=6,batch_size=12,enabled=True),
+    dict(id='JP',name='日本',region='JP',services=[],keep=6,per_source=6,batch_size=12,enabled=True),
+    dict(id='SG',name='新加坡',region='SG',services=[],keep=6,per_source=6,batch_size=12,enabled=True),
+]
 class NoRedirect(u.HTTPRedirectHandler):
     def redirect_request(self,*args):return None
 op=u.build_opener(u.ProxyHandler({}),NoRedirect())
@@ -13,6 +23,129 @@ def atomic(file,obj):
     with tempfile.NamedTemporaryFile('w',dir=file.parent,delete=False,encoding='utf-8') as f:
         json.dump(obj,f,separators=(',',':'),ensure_ascii=False);f.flush();os.fsync(f.fileno())
     os.replace(f.name,file)
+
+
+POLICY_REGIONS={'','US','HK','JP','SG','TW','KR','UK','DE','CN'}
+
+
+def _default_policies():
+    return [dict(item,services=list(item['services'])) for item in DEFAULT_POLICIES]
+
+
+def load_policies(folder):
+    path=folder/'managed'/'policies.json'
+    try:
+        raw=json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        defaults=_default_policies()
+        try:
+            path.parent.mkdir(parents=True,exist_ok=True)
+            atomic(path,{'policies':defaults})
+        except OSError:
+            return None
+        return defaults
+    except (json.JSONDecodeError,OSError):
+        return None
+    if not isinstance(raw,dict) or not isinstance(raw.get('policies'),list):
+        return None
+    items=raw['policies']
+    if not 1<=len(items)<=16:
+        return None
+    allowed={'id','name','region','services','keep','per_source','batch_size','enabled'}
+    rows=[];seen=set();has_all=False
+    for item in items:
+        if not isinstance(item,dict) or set(item)-allowed:
+            return None
+        pid=str(item.get('id','')).strip().upper()
+        if not re.fullmatch(r'[A-Z][A-Z0-9_-]{0,15}',pid) or pid in seen:
+            return None
+        name=str(item.get('name') or '').strip()
+        region=str(item.get('region') or '').strip().upper()
+        enabled=item.get('enabled')
+        if not name or len(name)>32 or region not in POLICY_REGIONS or type(enabled) is not bool:
+            return None
+        values={
+            'keep':item.get('keep'),
+            'per_source':item.get('per_source'),
+            'batch_size':item.get('batch_size'),
+        }
+        if any(type(value) is not int or value<1 or value>maximum
+               for (value,maximum) in ((values['keep'],128),(values['per_source'],32),(values['batch_size'],100))):
+            return None
+        services=item.get('services',[])
+        if not isinstance(services,list):
+            return None
+        clean=[]
+        for service in services:
+            service=str(service).strip().lower()
+            if service not in TARGETS or service in clean:
+                return None
+            clean.append(service)
+        row=dict(id=pid,name=name,region=region,services=clean,
+                 keep=values['keep'],per_source=values['per_source'],
+                 batch_size=values['batch_size'],enabled=enabled)
+        rows.append(row);seen.add(pid)
+        if pid=='ALL':
+            if not enabled:
+                return None
+            has_all=True
+    if not has_all:
+        return None
+    return [row for row in rows if row['enabled']]
+
+
+def policy_due_jobs(nodes,state,now,policy,budget=None):
+    """Build one explicit manual batch under the shared per-tick probe budget."""
+    region=policy.get('region','')
+    services=tuple(policy.get('services') or ())
+    candidates=[]
+    for key,(sid,_proxy,node_region) in nodes.items():
+        if region and str(node_region or '').upper()!=region: continue
+        source=state['sources'].get(sid,{})
+        if source.get('level',0)>0: continue
+        evidence=state['nodes'].setdefault(key,{})
+        base_ok=current_base(source,evidence,now)
+        if not base_ok:
+            candidates.append((1,0,key,'base'))
+            continue
+        if services:
+            for service in services:
+                candidates.append((0,evidence.get(service,{}).get('at',0),key,service))
+        else:
+            candidates.append((0,evidence.get('base',{}).get('at',0),key,'base'))
+    candidates.sort(key=lambda row:(row[0],row[1],row[2],row[3]))
+    unique=[]
+    seen=set()
+    for row in candidates:
+        marker=(row[2],row[3])
+        if marker in seen: continue
+        seen.add(marker);unique.append(row[-2:])
+    cap=policy['batch_size'] if budget is None else min(policy['batch_size'],max(0,budget))
+    return unique[:cap], len({row[2] for row in candidates})
+
+
+def pool_view(nodes,state,now,selection,cfg):
+    source_names={ident(spec.get('url','')):spec.get('name','未命名来源') for spec in cfg.get('sources',[])}
+    rows=[]
+    for selected in selection:
+        key=selected['key']
+        if key not in nodes:
+            continue
+        sid,proxy,region=nodes[key]
+        source=state['sources'].get(sid,{})
+        evidence=state['nodes'].get(key,{})
+        if source.get('level',0)>0 or not current_base(source,evidence,now): continue
+        samples=[value for value in evidence.get('samples',[]) if isinstance(value,(int,float)) and value>0]
+        success=sum(1 for value in evidence.get('samples',[]) if value>0)
+        rows.append(dict(id=key[:16],name=str(proxy.get('name','节点'))[:160],
+                         source=source_names.get(sid,sid[:12]),region=region or '未识别',
+                         protocol=str(proxy.get('type','')),
+                         score=round(float(rank(evidence)),1) if samples else None,
+                         delay_ms=evidence.get('base',{}).get('ms',0),
+                         success_rate=round(success/len(evidence.get('samples',[])),3) if evidence.get('samples') else None,
+                         policies=selected['policies'],last_probe=evidence.get('base',{}).get('at',0)))
+    rows.sort(key=lambda row:(row['score'] is None,row['score'] or 0,row['name']))
+    return dict(at=now,total=len(rows),nodes=rows)
 
 def entries(raw,sid):
     if len(raw)>4194304:raise ValueError('large source')
@@ -81,7 +214,7 @@ def catalog(cfg,state,now,get=fetch):
     for spec in cfg['sources']:
         if spec.get('enabled',True) is not True:continue
         sid=ident(spec['url']);active.add(sid);s=sources.setdefault(sid,{})
-        if spec.get('kind')=='openbox':
+        if spec.get('kind')=='openbox' or str(spec.get('id','')).lower().startswith('openbox') or str(spec.get('name','')).lower().startswith('open-box'):
             if now>=s.get('next',0):
                 try:
                     parsed=openbox_catalog(spec,now)
@@ -131,7 +264,17 @@ def schedule(nodes,state,now,budget=12,limit=30):
         elif due(e,'base',now) and (need or not e.get('base')):
             discover.setdefault(sid,[]).append((e.get('base',{}).get('at',0),k,'base'))
     for group in (refresh,discover,tests):
-        for q in group.values():q.sort(reverse=True)
+        if group is tests:
+            # Keep a complete AI evidence set together on scarce probe budgets.
+            # This lets a 12-probe round validate all three AI services on all
+            # three candidate nodes before spending leftover capacity on media.
+            priority={'chatgpt':4,'gemini':3,'claude':2,'youtube':1,'spotify':0}
+            for q in group.values():
+                # Queues are consumed from the end; give AI jobs the highest
+                # ordering value so the complete AI set is serviced first.
+                q.sort(key=lambda row:(row[0],priority.get(row[2],0),row[1]))
+        else:
+            for q in group.values():q.sort(reverse=True)
     order=sorted(set(refresh)|set(discover)|set(tests))
     ix=state.get('turn',0)%max(1,len(order));order=order[ix:]+order[:ix];state['turn']=ix+1
     while len(out)<budget:
@@ -183,27 +326,106 @@ class Core:
         try:self.p.wait(timeout=3)
         except subprocess.TimeoutExpired:self.p.kill();self.p.wait()
 
+def write_batch(folder, status, policy_id='', total=0, completed=0, jobs=None, started_at=None, finished_at=None, error=''):
+    atomic(folder/'managed'/'batch.json', dict(
+        status=status, policy_id=policy_id, total=total, completed=completed,
+        jobs=jobs or [], started_at=started_at or 0, finished_at=finished_at or 0,
+        error=error,
+    ))
+
+
+def run_request_lock(folder):
+    path=folder/'managed'/'run.lock'
+    path.parent.mkdir(parents=True,exist_ok=True)
+    handle=path.open('a+')
+    fcntl.flock(handle,fcntl.LOCK_EX)
+    return handle
+
+
+def read_run_request(folder):
+    path=folder/'managed'/'run-request.json'
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return None
+    except json.JSONDecodeError:
+        path.unlink(missing_ok=True)
+        return None
+    except OSError:
+        return None
+
+
+def apply_jobs(nodes,state,now,jobs,engine,workers):
+    if not jobs: return 0
+    with tempfile.TemporaryDirectory() as d:
+        keys=sorted(set(k for k,_ in jobs if k in nodes))
+        if not keys: return 0
+        core=engine(Path(d),[probe_proxy(nodes[k][1],k) for k in keys])
+        try:
+            def probe(job):
+                k,service=job
+                return job,core.probe(k,service)
+            if workers>1:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    probed=list(pool.map(probe,jobs))
+            else:
+                probed=[probe(job) for job in jobs]
+            completed=0
+            for (k,service),ms in probed:
+                if k not in nodes: continue
+                s=state['sources'][nodes[k][0]];e=state['nodes'][k]
+                if s.get('until',0)>now or (service!='base' and not current_base(s,e,now)): continue
+                record(s,e,service,ms,now);completed+=1
+            return completed
+        finally: core.close()
+
+
+def refresh_batch(folder, nodes, state, now, policies, engine, workers, budget):
+    # Keep the handoff lock until the probe core is closed. The API uses the
+    # same non-blocking lock, so a stale-looking batch cannot overlap a live
+    # batch whose status write has not caught up yet.
+    lock=run_request_lock(folder)
+    try:
+        request=read_run_request(folder)
+        if not request:
+            return 0
+        policy_id=str(request.get('policy_id','')).upper() if isinstance(request,dict) else ''
+        policy=next((item for item in policies if item['id']==policy_id),None)
+        request_path=folder/'managed'/'run-request.json'
+        if not policy:
+            write_batch(folder,'failed',policy_id=policy_id,error='策略不存在或未启用')
+            request_path.unlink(missing_ok=True)
+            return 0
+        jobs,total=policy_due_jobs(nodes,state,now,policy,budget=budget)
+        started=int(time.time())
+        write_batch(folder,'running',policy_id=policy_id,total=len(jobs),completed=0,
+                    jobs=jobs,started_at=started,finished_at=0)
+        request_path.unlink(missing_ok=True)
+        try:
+            completed=apply_jobs(nodes,state,now,jobs,engine,workers)
+            write_batch(folder,'completed',policy_id=policy_id,total=len(jobs),completed=completed,
+                        jobs=jobs,started_at=started,finished_at=int(time.time()))
+        except Exception as exc:
+            write_batch(folder,'failed',policy_id=policy_id,total=len(jobs),completed=0,
+                        jobs=jobs,started_at=started,finished_at=int(time.time()),error=type(exc).__name__)
+        # Reserve the planned probes even if some fail: auto scheduling may use
+        # only the unused portion of this tick's cap.
+        return len(jobs)
+    finally:
+        lock.close()
+
+
 def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
     file=folder/'state.json';dest=folder/'current.json'
     state=json.loads(file.read_bytes()) if file.exists() else dict(sources={},nodes={})
-    nodes=catalog(cfg,state,now,get);jobs=schedule(nodes,state,now,budget=budget)
-    if jobs:
-        with tempfile.TemporaryDirectory() as d:
-            core=engine(Path(d),[probe_proxy(nodes[k][1],k) for k in sorted(set(k for k,_ in jobs))])
-            try:
-                def probe(job):
-                    k,service=job
-                    return job,core.probe(k,service)
-                if workers>1:
-                    with ThreadPoolExecutor(max_workers=workers) as pool:
-                        probed=list(pool.map(probe,jobs))
-                else:
-                    probed=[probe(job) for job in jobs]
-                for (k,service),ms in probed:
-                    s=state['sources'][nodes[k][0]];e=state['nodes'][k]
-                    if s.get('until',0)>now or (service!='base' and not current_base(s,e,now)):continue
-                    record(s,e,service,ms,now)
-            finally:core.close()
+    policies=load_policies(folder)
+    # An invalid policy document is an operator-visible stop condition. Do not
+    # consume requests, probe nodes, or replace the last known-good publication.
+    if policies is None:return None
+    nodes=catalog(cfg,state,now,get)
+    used=refresh_batch(folder,nodes,state,now,policies,engine,workers,budget)
+    jobs=schedule(nodes,state,now,budget=max(0,budget-used),limit=30)
+    if jobs: apply_jobs(nodes,state,now,jobs,engine,workers)
     atomic(file,state)
     if cfg.get('_revision'):
         rows={}
@@ -215,10 +437,18 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
                 errors=s.get('errors',0),candidates=len(selected),refresh=s.get('refresh',0),
                 healthy=sum(1 for k in selected if not s.get('level') and current_base(s,state['nodes'][k],now)))
         atomic(folder/'summary.json',dict(revision=cfg['_revision'],rows=rows))
-    try:snap=publish(nodes,state,now,cfg.get('required',['ALL']))
+    try:
+        selection=None
+        if policies:
+            snap,selection=publish_with_policies_details(nodes,state,now,required=['ALL'],policies=policies)
+        else:
+            snap=publish(nodes,state,now,required=cfg.get('required',['ALL']))
     except ValueError:
         dest.unlink(missing_ok=True);return None
-    atomic(dest,snap);return snap
+    atomic(dest,snap)
+    if policies:
+        atomic(folder/'pool.json',pool_view(nodes,state,now,selection or [],cfg))
+    return snap
 
 if __name__=='__main__':
     os.umask(0o077);folder=Path(os.environ['STEWARD_FEED_DIR']);lock=(folder/'writer.lock').open('w');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)

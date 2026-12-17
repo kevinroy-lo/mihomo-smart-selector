@@ -2,6 +2,9 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 
 export const pages = [
   'subscriptions',
+  'policies',
+  'pool',
+  'publish',
   'governance',
   'scan',
   'monitor',

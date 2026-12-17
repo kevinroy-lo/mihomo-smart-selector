@@ -1,0 +1,84 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Uddoo/mihomo-smart-selector/internal/config"
+)
+
+func TestPolicyAPIUsesRevisionAndKeepsPoolPublic(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("STEWARD_FEED_DIR", dir)
+	if err := os.MkdirAll(filepath.Join(dir, "managed"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{config: config.HTTPConfig{APIToken: "policy-token"}, exposed: true}
+	handler := server.Handler()
+	request := func(method, path string, body []byte, token bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, bytes.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:9010"
+		req.Header.Set("Content-Type", "application/json")
+		if token {
+			req.Header.Set("Authorization", "Bearer policy-token")
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		return response
+	}
+
+	if got := request(http.MethodGet, "/api/v1/policies", nil, false).Code; got != http.StatusUnauthorized {
+		t.Fatalf("unauthorized policies status = %d", got)
+	}
+	response := request(http.MethodGet, "/api/v1/policies", nil, true)
+	if response.Code != http.StatusOK {
+		t.Fatalf("read policies status = %d: %s", response.Code, response.Body.String())
+	}
+	var board struct {
+		Revision string        `json:"revision"`
+		Policies []probePolicy `json:"policies"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &board); err != nil {
+		t.Fatal(err)
+	}
+	if board.Revision == "" || len(board.Policies) == 0 || board.Policies[0].ID != "ALL" {
+		t.Fatalf("default policy board = %+v", board)
+	}
+
+	bad := append([]probePolicy(nil), board.Policies...)
+	bad[0].Enabled = false
+	payload, _ := json.Marshal(map[string]any{"revision": board.Revision, "policies": bad})
+	response = request(http.MethodPut, "/api/v1/policies", payload, true)
+	if response.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid ALL status = %d: %s", response.Code, response.Body.String())
+	}
+	payload, _ = json.Marshal(map[string]any{"revision": "stale", "policies": board.Policies})
+	response = request(http.MethodPut, "/api/v1/policies", payload, true)
+	if response.Code != http.StatusConflict {
+		t.Fatalf("stale policy status = %d", response.Code)
+	}
+
+	pool := `{"at":1800000000,"total":1,"nodes":[{"id":"abcdef0123456789","name":"HK-01","source":"feed","region":"HK","protocol":"vless","score":42.5,"delay_ms":42,"success_rate":0.9,"policies":["ALL"],"last_probe":1800000000}]}`
+	if err := os.WriteFile(filepath.Join(dir, "pool.json"), []byte(pool), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	response = request(http.MethodGet, "/api/v1/pool", nil, true)
+	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "password") || strings.Contains(response.Body.String(), "uuid") {
+		t.Fatalf("pool response = %d %s", response.Code, response.Body.String())
+	}
+
+	runBody := []byte(`{"policy_id":"ALL"}`)
+	response = request(http.MethodPost, "/api/v1/policies/run", runBody, true)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("run status = %d: %s", response.Code, response.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "managed", "run-request.json")); err != nil {
+		t.Fatalf("run request was not persisted: %v", err)
+	}
+}
