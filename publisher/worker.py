@@ -134,7 +134,11 @@ def pool_view(nodes,state,now,selection,cfg):
         sid,proxy,region=nodes[key]
         source=state['sources'].get(sid,{})
         evidence=state['nodes'].get(key,{})
-        if source.get('level',0)>0 or not current_base(source,evidence,now): continue
+        candidate_policy = any(
+            policy in {'US', 'HK', 'JP', 'SG'}
+            for policy in selected.get('policies', [])
+        )
+        if source.get('level',0)>0 or (not current_base(source,evidence,now) and not candidate_policy): continue
         samples=[value for value in evidence.get('samples',[]) if isinstance(value,(int,float)) and value>0]
         success=sum(1 for value in evidence.get('samples',[]) if value>0)
         rows.append(dict(id=key[:16],name=str(proxy.get('name','节点'))[:160],
