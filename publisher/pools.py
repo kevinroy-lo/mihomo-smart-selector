@@ -294,7 +294,7 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         selected_for_node = [selected_keys[label][fp] for label in tags]
         key = selected_keys.get('ALL', {}).get(fp)
         if key is None:
-            key = min(selected_for_node, key=lambda candidate: (rank(state['nodes'][candidate]), candidate))
+            key = min(selected_for_node, key=lambda candidate: (_rank_for(state['nodes'][candidate]), candidate))
         proxy = nodes[key][1]
         for tag in tags:
             eligible = [row for row in rec['rows'] if (tag in row[5] if policy_specs else tag in row[4])]
