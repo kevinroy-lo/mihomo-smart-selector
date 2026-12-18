@@ -209,6 +209,11 @@ def _openbox_node_share(client,base,source_url,original_tag):
     parsed=parse_payload(link.encode())
     if not parsed:
         raise ValueError('Open-Box node share returned no proxy')
+    canonical=str(result.get('name') or '').strip()
+    if canonical:
+        for proxy in parsed:
+            if isinstance(proxy,dict):
+                proxy['name']=canonical
     return parsed
 
 
