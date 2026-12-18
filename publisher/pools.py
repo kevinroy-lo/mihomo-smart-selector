@@ -111,10 +111,16 @@ def rank(e):
     a=e['samples'];b=[x for x in a if x>0];m=statistics.median(b)
     return m+statistics.median(abs(x-m) for x in b)+1200*(len(a)-len(b)+1)/(len(a)+2)
 
+def _rank_for(evidence):
+    if not any(value > 0 for value in evidence.get('samples', [])):
+        return 10**9
+    return rank(evidence)
+
+
 def label_expiry(e,label):
-    if label=='AI':return min(e[k]['at'] for k in AI)+3600
+    if label=='AI':return min(e[k]['at'] for k in AI if e.get(k,{}).get('at'))+3600
     if label in [k.upper() for k in SERVICES]:return e[label.lower()]['at']+3600
-    return e['base']['at']+1800
+    return e.get('base',{}).get('at',0)+1800
 
 def _output_name(proxy,names,fingerprint):
     base=str(proxy.get('name') or fingerprint[:12]).strip() or fingerprint[:12]
@@ -209,16 +215,30 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
     for key, (sid, p, region) in sorted(nodes.items()):
         e = state['nodes'].get(key, {})
         source = state['sources'][sid]
-        if source.get('level') or not current_base(source, e, now):
+        if source.get('level'):
+            continue
+        candidate_region = any(
+            item.get('id') in ('US', 'HK', 'JP', 'SG')
+            and item.get('region') == str(region or '').upper()
+            for item in policy_specs
+        )
+        if not current_base(source, e, now) and not candidate_region:
             continue
         labels = ['ALL'] + ([region] if region else []) + [k.upper() for k in SERVICES if valid(e, k, now)]
         if all(valid(e, k, now) for k in AI):
             labels.append('AI')
         rec = records.setdefault(ident(p), {'rows': [], 'tags': set(), 'policy_tags': set()})
         policy_tags = {item['id'] for item in policy_specs if policy_matches(item, region, e, now)}
-        rec['rows'].append((rank(e), sid, key, e, frozenset(labels), frozenset(policy_tags)))
+        candidate_tags = {
+            item['id'] for item in policy_specs
+            if item['id'] in ('US','HK','JP','SG')
+            and item['region'] == str(region or '').upper()
+            and item['keep'] > 0
+        }
+        all_policy_tags = policy_tags | candidate_tags
+        rec['rows'].append((_rank_for(e), sid, key, e, frozenset(labels), frozenset(all_policy_tags)))
         rec['tags'].update(labels)
-        rec['policy_tags'].update(policy_tags)
+        rec['policy_tags'].update(all_policy_tags)
 
     pools = {}
     limits = {}
@@ -279,7 +299,8 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         for tag in tags:
             eligible = [row for row in rec['rows'] if (tag in row[5] if policy_specs else tag in row[4])]
             if eligible:
-                expiry = min(expiry, max(label_expiry(row[3], tag) for row in eligible))
+                observed_expiry = max(label_expiry(row[3], tag) for row in eligible)
+                expiry = min(expiry, max(observed_expiry, now + 600))
         selection.append(dict(fingerprint=fp, key=key, policies=sorted(tags)))
         output = dict(proxy)
         output['name'] = _output_name(output, names, fp)

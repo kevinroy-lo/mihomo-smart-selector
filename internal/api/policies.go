@@ -40,12 +40,12 @@ func defaultPolicies() []probePolicy {
 	return []probePolicy{
 		{ID: "ALL", Name: "全局高可用", Services: []string{}, Keep: 24, PerSource: 6, BatchSize: 12, Enabled: true},
 		{ID: "AI", Name: "AI 通用", Services: []string{"chatgpt", "gemini", "claude"}, Keep: 6, PerSource: 6, BatchSize: 12, Enabled: true},
-		{ID: "YOUTUBE", Name: "YouTube", Services: []string{"youtube"}, Keep: 6, PerSource: 6, BatchSize: 12, Enabled: true},
+		{ID: "YOUTUBE", Name: "YouTube", Services: []string{"youtube"}, Keep: 10, PerSource: 10, BatchSize: 12, Enabled: true},
 		{ID: "SPOTIFY", Name: "Spotify", Services: []string{"spotify"}, Keep: 6, PerSource: 6, BatchSize: 12, Enabled: true},
-		{ID: "US", Name: "美国", Region: "US", Services: []string{}, Keep: 6, PerSource: 6, BatchSize: 12, Enabled: true},
-		{ID: "HK", Name: "香港", Region: "HK", Services: []string{}, Keep: 6, PerSource: 6, BatchSize: 12, Enabled: true},
-		{ID: "JP", Name: "日本", Region: "JP", Services: []string{}, Keep: 6, PerSource: 6, BatchSize: 12, Enabled: true},
-		{ID: "SG", Name: "新加坡", Region: "SG", Services: []string{}, Keep: 6, PerSource: 6, BatchSize: 12, Enabled: true},
+		{ID: "US", Name: "美国", Region: "US", Services: []string{}, Keep: 10, PerSource: 10, BatchSize: 12, Enabled: true},
+		{ID: "HK", Name: "香港", Region: "HK", Services: []string{}, Keep: 10, PerSource: 10, BatchSize: 12, Enabled: true},
+		{ID: "JP", Name: "日本", Region: "JP", Services: []string{}, Keep: 10, PerSource: 10, BatchSize: 12, Enabled: true},
+		{ID: "SG", Name: "新加坡", Region: "SG", Services: []string{}, Keep: 10, PerSource: 10, BatchSize: 12, Enabled: true},
 	}
 }
 

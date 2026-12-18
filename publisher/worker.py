@@ -8,12 +8,12 @@ TARGETS={'base':('https://www.gstatic.com/generate_204',204),'youtube':('https:/
 DEFAULT_POLICIES=[
     dict(id='ALL',name='全局高可用',region='',services=[],keep=24,per_source=6,batch_size=12,enabled=True),
     dict(id='AI',name='AI 通用',region='',services=['chatgpt','gemini','claude'],keep=6,per_source=6,batch_size=12,enabled=True),
-    dict(id='YOUTUBE',name='YouTube',region='',services=['youtube'],keep=6,per_source=6,batch_size=12,enabled=True),
+    dict(id='YOUTUBE',name='YouTube',region='',services=['youtube'],keep=10,per_source=10,batch_size=12,enabled=True),
     dict(id='SPOTIFY',name='Spotify',region='',services=['spotify'],keep=6,per_source=6,batch_size=12,enabled=True),
-    dict(id='US',name='美国',region='US',services=[],keep=6,per_source=6,batch_size=12,enabled=True),
-    dict(id='HK',name='香港',region='HK',services=[],keep=6,per_source=6,batch_size=12,enabled=True),
-    dict(id='JP',name='日本',region='JP',services=[],keep=6,per_source=6,batch_size=12,enabled=True),
-    dict(id='SG',name='新加坡',region='SG',services=[],keep=6,per_source=6,batch_size=12,enabled=True),
+    dict(id='US',name='美国',region='US',services=[],keep=10,per_source=10,batch_size=12,enabled=True),
+    dict(id='HK',name='香港',region='HK',services=[],keep=10,per_source=10,batch_size=12,enabled=True),
+    dict(id='JP',name='日本',region='JP',services=[],keep=10,per_source=10,batch_size=12,enabled=True),
+    dict(id='SG',name='新加坡',region='SG',services=[],keep=10,per_source=10,batch_size=12,enabled=True),
 ]
 class NoRedirect(u.HTTPRedirectHandler):
     def redirect_request(self,*args):return None

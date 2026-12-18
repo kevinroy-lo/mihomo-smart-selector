@@ -67,7 +67,9 @@ class Checks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rows=load_policies(Path(d))
             self.assertEqual([row['id'] for row in rows],['ALL','AI','YOUTUBE','SPOTIFY','US','HK','JP','SG'])
-            self.assertTrue(all(row['per_source']==6 for row in rows))
+            self.assertEqual(rows[2]['keep'],10)
+            self.assertEqual(rows[2]['per_source'],10)
+            self.assertTrue(all(row['keep']==10 and row['per_source']==10 for row in rows[4:]))
             saved=json.loads((Path(d)/'managed'/'policies.json').read_text())
             self.assertEqual(saved['policies'],rows)
     def test_invalid_policies_preserve_last_publication(self):
