@@ -1,4 +1,5 @@
 import {test, expect, monitorFixture} from './fixtures.mjs'
+import {navigateTo} from './navigation.mjs'
 
 test('monitoring polls health without reloading scan catalogs and requests samples only for the selected detail', async ({page}) => {
   const state = await monitorFixture(page, {recentSamples: true})
@@ -44,13 +45,13 @@ test('returning to scan gates actions on a fresh complete catalog and ignores a 
   await expect(start()).toBeEnabled()
   await page.getByRole('button', {name: '持续监控', exact: true}).click()
   hold = true
-  await page.getByRole('button', {name: '扫描工作台', exact: true}).click()
+  await navigateTo(page, '扫描工作台')
   await expect.poll(() => held.length).toBe(1)
   await expect(start()).toBeDisabled()
   await page.getByRole('button', {name: '持续监控', exact: true}).click()
   const stale = held.shift()
   await stale.route.fulfill({response: stale.response}).catch(() => {})
-  await page.getByRole('button', {name: '扫描工作台', exact: true}).click()
+  await navigateTo(page, '扫描工作台')
   await expect.poll(() => held.length).toBe(1)
   await expect(start()).toBeDisabled()
   const current = held.shift()

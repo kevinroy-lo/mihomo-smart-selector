@@ -2,7 +2,7 @@ import {test, expect} from './fixtures.mjs'
 
 test('a fresh scan shows one prompt and no result-only controls in both languages', async ({page}) => {
   await page.route('**/api/v1/scans', route => route.fulfill({json: []}))
-  await page.goto('/')
+  await page.goto('/#/scan')
   await expect(page.locator('.feedback-title')).toHaveText('准备开始扫描')
   await expect(page.getByText('选择目标策略组和测试服务，开始扫描后在这里比较节点。', {exact: true})).toHaveCount(1)
   await expect(page.locator('.ranking, .compare, .ranking-tools, .result-view-controls, .export-trigger')).toHaveCount(0)
@@ -15,7 +15,7 @@ test('a fresh scan shows one prompt and no result-only controls in both language
 })
 
 test('a short scan can be searched and cleared without selecting a node', async ({page}) => {
-  await page.goto('/')
+  await page.goto('/#/scan')
   const started = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/scans')
   await page.getByRole('button', {name: /^(开始扫描|重新扫描)$/}).filter({visible: true}).click()
   const scan = await (await started).json()

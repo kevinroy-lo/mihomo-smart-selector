@@ -22,7 +22,7 @@ test('historical verification warnings survive reload and remain separate from n
     return route.fallback()
   })
   await page.reload()
-  await expect(page).toHaveTitle('Mihomo Smart Selector')
+  await expect(page).toHaveTitle('Node Steward · 节点管家')
   await expect(page.getByRole('heading', {name: '扫描工作台', exact: true})).toBeVisible()
   const recent = page.locator('.recent-scan select')
   await recent.selectOption('warning-history')

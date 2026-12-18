@@ -4,7 +4,7 @@ test('monitor snapshots retain the selected node, chart and focused incident', a
   const state = await monitorFixture(page)
   await page.clock.install()
   await page.goto('/#/monitor')
-  await expect(page).toHaveTitle('Mihomo Smart Selector')
+  await expect(page).toHaveTitle('Node Steward · 节点管家')
   await expect(page.getByRole('heading', {name: '持续监控', exact: true})).toBeVisible()
   await page.getByRole('button', {name: '查看当前节点趋势'}).click()
   const history = page.getByRole('region', {name: '节点趋势与历史'})
@@ -114,7 +114,7 @@ test('stalled polling times out, backs off, preserves evidence and recovers onli
 test('discovery renders completed fields while a secondary request is stalled', async ({page}) => {
   await page.clock.install()
   await page.route('**/api/v1/nodes', () => {})
-  await page.goto('/')
+await page.goto('/#/scan')
   await expect(page.getByRole('main').getByText('Controller 已连接', {exact: true})).toBeVisible()
   await page.locator('.advanced-config > summary').click()
   await expect(page.getByLabel('目标策略组', {exact: true})).not.toHaveValue('')
@@ -127,7 +127,7 @@ test('discovery renders completed fields while a secondary request is stalled', 
 })
 
 test('lost switch response preserves request identity across reload and records only one switch', async ({page, request}) => {
-  await page.goto('/')
+await page.goto('/#/scan')
   await page.getByRole('button', {name: /^(开始扫描|重新扫描)$/}).click()
   await expect(page.getByText('扫描完成', {exact: true})).toBeVisible()
   let operations = 0, original

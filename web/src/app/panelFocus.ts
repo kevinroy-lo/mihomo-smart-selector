@@ -17,22 +17,17 @@ export function consumePanelFocus(id: string): boolean {
   return intent !== null && intent.id === id && Date.now() - intent.at <= intentLifetimeMs
 }
 
-// Panels above the target load asynchronously and move it after mount, so wait
-// for two stable frames (or a bounded timeout) before scrolling once.
-export function scrollPanelIntoView(target: HTMLElement, timeoutMs = 1200) {
+// Panels above the target load asynchronously and can grow after mount. Keep
+// aligning it while the layout settles so an early page scroll limit cannot
+// leave the deep-linked panel below the viewport top.
+export function scrollPanelIntoView(target: HTMLElement, timeoutMs = 5000) {
   const deadline = Date.now() + timeoutMs
-  const documentTop = () => target.getBoundingClientRect().top + window.scrollY
-  let previous = Number.NaN
-  let stable = 0
-  function settle() {
-    const top = documentTop()
-    stable = top === previous ? stable + 1 : 0
-    previous = top
-    if (stable < 2 && Date.now() < deadline) {
-      requestAnimationFrame(settle)
-      return
-    }
-    target.scrollIntoView({ block: 'start' })
+  function align() {
+    const absoluteTop = target.getBoundingClientRect().top + window.scrollY
+    window.scrollTo({ left: window.scrollX, top: absoluteTop, behavior: 'auto' })
+    if (Math.abs(target.getBoundingClientRect().top) <= 1 || Date.now() >= deadline) return
+    target.scrollIntoView({ block: 'start', inline: 'nearest' })
+    if (Math.abs(target.getBoundingClientRect().top) > 1) requestAnimationFrame(align)
   }
-  requestAnimationFrame(settle)
+  requestAnimationFrame(align)
 }

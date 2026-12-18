@@ -230,7 +230,7 @@ const stewardMode = computed<WorkbenchMode>(() => {
         /><div>Node Steward <small>节点与订阅管理</small></div></div
       >
       <nav :aria-label="t('主导航')"
-        ><span class="section-label">工作区</span>
+        ><span class="section-label">{{ t('工作区') }}</span>
         <button
           v-for="item in primaryNav"
           :key="item.id"
@@ -249,7 +249,8 @@ const stewardMode = computed<WorkbenchMode>(() => {
           :open="advancedNav.some((item) => item.id === page)"
         >
           <summary
-            ><span class="nav-full">高级工具</span><span class="nav-short">更多</span></summary
+            ><span class="nav-full">{{ t('高级工具') }}</span
+            ><span class="nav-short">{{ t('更多') }}</span></summary
           >
           <div class="advanced-navigation-items">
             <button
@@ -269,7 +270,7 @@ const stewardMode = computed<WorkbenchMode>(() => {
               class="mobile-exit"
               type="button"
               @click="signOut"
-              >退出登录</button
+              >{{ t('退出登录') }}</button
             >
           </div>
         </details>
@@ -334,9 +335,12 @@ const stewardMode = computed<WorkbenchMode>(() => {
         </button>
         <button
           type="button"
-          :class="{ active: mobileAdvancedOpen || advancedNav.some((item) => item.id === page) }"
+          :class="{
+            active: mobileAdvancedOpen,
+            'current-section': advancedNav.some((item) => item.id === page),
+          }"
           :aria-expanded="mobileAdvancedOpen"
-          aria-label="更多工具"
+          :aria-label="t('更多工具')"
           @click="mobileAdvancedOpen = !mobileAdvancedOpen"
         >
           <X
@@ -349,7 +353,7 @@ const stewardMode = computed<WorkbenchMode>(() => {
             :size="19"
             aria-hidden="true"
           />
-          <span>更多</span>
+          <span>{{ t('更多') }}</span>
         </button>
       </nav>
       <div

@@ -2,6 +2,7 @@ import {connectivityResponse,allowFaviconFixtures} from './connectivity-response
 import fs from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 import {test, expect} from './fixtures.mjs'
+import {navigateTo} from './navigation.mjs'
 test.beforeEach(async ({page}) => allowFaviconFixtures(page))
 
 const targets = JSON.parse(await fs.readFile(new URL('../public/connectivity-targets.json', import.meta.url), 'utf8'))
@@ -126,7 +127,7 @@ test('explicit bindings support many groups and candidate/scan navigation withou
   await expect(page.locator('.catalog tbody')).not.toContainText('JP-Osaka-02')
   await page.getByRole('button', {name: '查看全部节点'}).click()
   await expect(page.locator('.catalog-group-scope')).toHaveCount(0)
-  await page.getByRole('button', {name: '连通性测试', exact: true}).click()
+  await navigateTo(page, '连通性测试')
   await card(page).locator('summary').click()
   await card(page).getByRole('button', {name: '查看最近扫描'}).click()
   await expect(page.locator('.recent-scan select')).toHaveValue('fixture-chatgpt')
@@ -149,8 +150,8 @@ test('my services tests only valid matched cards; filtering and return never sta
   await page.getByRole('button', {name: '仅看异常', exact: true}).click()
   await expect(page.locator('.service-card')).toHaveCount(0)
   await page.getByRole('button', {name: '查看全部服务', exact: true}).click()
-  await page.getByRole('button', {name: '节点目录', exact: true}).click()
-  await page.getByRole('button', {name: '连通性测试', exact: true}).click()
+  await navigateTo(page, '节点目录')
+  await navigateTo(page, '连通性测试')
   await expect(mine(page)).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('.service-card')).toHaveCount(2)
   expect(state.calls).toHaveLength(16)
@@ -168,9 +169,9 @@ test('a delayed scan open cannot override navigation or a newer scan choice', as
   await card(page).locator('summary').click()
   await card(page).getByRole('button', {name: '查看最近扫描'}).click()
   await expect.poll(() => typeof state.releaseScan).toBe('function')
-  await page.getByRole('button', {name: '扫描工作台', exact: true}).click()
+  await navigateTo(page, '扫描工作台')
   await page.getByRole('combobox', {name: '测试服务', exact: true}).selectOption('youtube')
-  await page.getByRole('button', {name: '节点目录', exact: true}).click()
+  await navigateTo(page, '节点目录')
   const received = page.waitForResponse(response => response.url().endsWith('/scans/fixture-chatgpt'))
   state.releaseScan(); await (await received).finished()
   // Let the application's JSON continuation settle after delivery, then verify
@@ -178,7 +179,7 @@ test('a delayed scan open cannot override navigation or a newer scan choice', as
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   await expect.poll(async () => page.evaluate(() => sessionStorage.getItem('mss-scan-id'))).toBe('fixture-other-service')
   await expect(page.locator('nav button.active')).toHaveAttribute('aria-label', '节点目录')
-  await page.getByRole('button', {name: '扫描工作台', exact: true}).click()
+  await navigateTo(page, '扫描工作台')
   await expect(page.getByRole('combobox', {name: '测试服务', exact: true})).toHaveValue('youtube')
   await expect(page.locator('.recent-scan select')).toHaveValue('fixture-other-service')
   expect(state.calls).toEqual([]); expect(state.writes).toEqual([])
@@ -193,8 +194,8 @@ test('changed selection survives navigation and clears only for explicitly retes
   await expect(page.locator('.selection-change-hint')).toContainText('1 项服务')
   await expect(card(page).locator('.service-reading')).toContainText('节点已变化')
   expect(state.calls).toHaveLength(16)
-  await page.getByRole('button', {name: '节点目录', exact: true}).click()
-  await page.getByRole('button', {name: '连通性测试', exact: true}).click()
+  await navigateTo(page, '节点目录')
+  await navigateTo(page, '连通性测试')
   await expect(page.locator('.selection-change-hint')).toBeVisible()
   await card(page).locator('summary').click()
   await expect(card(page).locator('.binding-changed')).toContainText('JP-Tokyo-03 → US-LA-01')

@@ -15,7 +15,7 @@ async function capture(page, name) {
   await fs.writeFile(path.join(evidenceDir, name + '.json'), JSON.stringify({url: page.url(), title: await page.title(), viewport: page.viewportSize(), styles}, null, 2))
 }
 async function scan(page) {
-  await page.goto('/')
+  await page.goto('/#/scan')
   await page.locator('.advanced-config > summary').click()
   await page.getByRole('combobox', {name: '模式', exact: true}).selectOption('stable')
   const response = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/scans')
@@ -31,7 +31,7 @@ async function noOverflow(page) {
 
 test('scan view preferences, filtered exports and clipboard preserve evidence and never switch', async ({page, context}) => {
   await scan(page)
-  await expect(page).toHaveTitle(/Mihomo/)
+  await expect(page).toHaveTitle('Node Steward · 节点管家')
   const names = await page.locator('.node-focus').allTextContents()
   const ranks = await page.locator('.rank').allTextContents()
   const mutations = []

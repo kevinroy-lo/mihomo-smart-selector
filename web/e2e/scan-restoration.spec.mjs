@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures.mjs'
+import {navigateTo} from './navigation.mjs'
 
 const groupA = 'Mock Group 01'
 const groupB = '🤖 ChatGPT'
@@ -79,7 +80,7 @@ test('first scan and binding use the restored form even after leaving and return
   await expect.poll(() => !!detail).toBe(true)
   await page.getByRole('button', { name: '选择历史', exact: true }).click()
   await expect(page.locator('.history-page')).toBeVisible()
-  await page.getByRole('button', { name: '扫描工作台', exact: true }).click()
+  await navigateTo(page, '扫描工作台')
   await page.locator('.advanced-config > summary').click()
   await page.clock.runFor(300)
   await expect(start).toBeDisabled()
@@ -150,7 +151,7 @@ for (const scenario of ['empty history', 'saved id deleted', 'temporary history 
     await group.selectOption(groupB)
     await expect(start).toBeEnabled()
     await page.getByRole('button', { name: '选择历史', exact: true }).click()
-    await page.getByRole('button', { name: '扫描工作台', exact: true }).click()
+    await navigateTo(page, '扫描工作台')
     await expect(start).toBeEnabled()
     expect(reads).toBeGreaterThan(1)
     if (scenario === 'temporary history failure') {

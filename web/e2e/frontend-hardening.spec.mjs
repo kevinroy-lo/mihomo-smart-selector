@@ -1,5 +1,6 @@
 import {test, expect} from './fixtures.mjs'
 import {selectSettingsCategory} from './settings-navigation.mjs'
+import {navigateTo} from './navigation.mjs'
 
 test('delayed and failed page downloads expose recovery and reload the current route', async ({page}, info) => {
   let held
@@ -8,7 +9,7 @@ test('delayed and failed page downloads expose recovery and reload the current r
     held = route
   })
   await page.goto('/')
-  await page.getByRole('button', {name:'节点目录', exact:true}).click()
+  await navigateTo(page, '节点目录')
   await expect(page.getByRole('status').filter({hasText:'正在加载页面…'})).toBeVisible()
   await expect.poll(() => !!held).toBe(true)
   await held.abort('failed')
@@ -31,11 +32,11 @@ test('page load timeout is bounded and late imports cannot mount after navigatio
   let held
   await page.route('**/assets/NodeCatalog-*.js', route => { held = route })
   await page.goto('/')
-  await page.getByRole('button', {name:'节点目录', exact:true}).click()
+  await navigateTo(page, '节点目录')
   await expect.poll(() => !!held).toBe(true)
   await page.clock.runFor(15100)
   await expect(page.getByRole('heading', {name:'页面加载失败', exact:true})).toBeVisible()
-  await page.getByRole('button', {name:'扫描工作台', exact:true}).click()
+  await navigateTo(page, '扫描工作台')
   await held.continue()
   await page.clock.runFor(100)
   await expect(page.locator('.catalog')).toHaveCount(0)
@@ -61,8 +62,7 @@ test('runtime edits survive cancelled navigation, hash changes, reload and disca
     await expect(field).toHaveValue(edited)
     return prompt.type()
   }
-  await cancel(() => page.getByRole('button', {name:'节点目录', exact:true}).click())
-  await cancel(() => page.evaluate(() => { window.location.hash = '#/nodes' }))
+  await cancel(() => navigateTo(page, '节点目录'))
   await cancel(() => page.getByRole('button', {name:'重新加载已保存设置', exact:true}).click())
   // Reload is expected to be interrupted when the browser's beforeunload is dismissed.
   const prompt = page.waitForEvent('dialog')
@@ -73,7 +73,7 @@ test('runtime edits survive cancelled navigation, hash changes, reload and disca
   await expect(field).toHaveValue(edited)
   expect(mutations).toEqual([])
   page.once('dialog', dialog => dialog.accept())
-  await page.getByRole('button', {name:'节点目录', exact:true}).click()
+  await navigateTo(page, '节点目录')
   await expect(page).toHaveURL(/#\/nodes$/)
   await page.getByRole('button', {name:'偏好设置', exact:true}).click()
   await selectSettingsCategory(page, 'runtime')
@@ -92,7 +92,7 @@ test('saving runtime settings clears the dirty guard and preserves the server re
     await expect(page.getByRole('status').filter({hasText:'设置已保存，后续扫描立即使用'})).toBeVisible()
     let prompts = 0
     page.on('dialog', async dialog => { prompts++; await dialog.dismiss() })
-    await page.getByRole('button', {name:'节点目录', exact:true}).click()
+    await navigateTo(page, '节点目录')
     await expect(page).toHaveURL(/#\/nodes$/)
     await page.getByRole('button', {name:'偏好设置', exact:true}).click()
     await selectSettingsCategory(page, 'runtime')
@@ -113,11 +113,11 @@ test('connection drafts and secrets survive cancel, and confirmed leave clears o
   const mutations = []
   page.on('request', r => { if (['PUT','POST'].includes(r.method())) mutations.push(r.url()) })
   page.once('dialog', dialog => dialog.dismiss())
-  await page.getByRole('button', {name:'节点目录', exact:true}).click()
+  await navigateTo(page, '节点目录')
   await expect(form.getByLabel('新密钥', {exact:true})).toHaveValue('unsaved-fixture-secret')
   expect(await page.evaluate(() => JSON.stringify({...localStorage}) + JSON.stringify({...sessionStorage}))).not.toContain('unsaved-fixture-secret')
   page.once('dialog', dialog => dialog.accept())
-  await page.getByRole('button', {name:'节点目录', exact:true}).click()
+  await navigateTo(page, '节点目录')
   await expect(page).toHaveURL(/#\/nodes$/)
   await page.getByRole('button', {name:'偏好设置', exact:true}).click()
   await selectSettingsCategory(page, 'connection')
@@ -162,7 +162,7 @@ test('mobile catalog shows nodes first and keeps collapsed filters usable across
 })
 
 test('candidate comparison has named column and row headers in both languages', async ({page}) => {
-  await page.goto('/')
+  await page.goto('/#/scan')
   await page.getByRole('button', {name:/^(开始扫描|重新扫描)$/}).filter({visible:true}).click()
   await expect(page.getByText('扫描完成', {exact:true})).toBeVisible()
   const table = page.locator('.comparison-table').filter({visible:true})

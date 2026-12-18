@@ -318,6 +318,31 @@ export const en = {
   '核对节点切换与 Controller 回读结果': 'Review node switches and Controller confirmations',
   偏好设置: 'Settings',
   '管理服务配置、存储与界面偏好': 'Manage service configuration, storage and appearance',
+  订阅源: 'Subscriptions',
+  策略测速: 'Probe policies',
+  高可用节点: 'Healthy pool',
+  '发布到 Open-Box': 'Publish to Open-Box',
+  节点治理: 'Node governance',
+  工作区: 'Workspace',
+  高级工具: 'Advanced tools',
+  更多: 'More',
+  更多工具: 'More tools',
+  节点与订阅管理: 'Node and subscription management',
+  订阅: 'Subscriptions',
+  策略: 'Policies',
+  节点池: 'Pool',
+  发布: 'Publish',
+  治理: 'Governance',
+  '管理 Steward 上游来源，统一进入策略测速和高可用发布':
+    'Manage Steward upstream sources for policy probing and healthy publishing',
+  '按业务或地区分批验证节点，控制保留数量和来源宽度':
+    'Validate nodes in batches by service or region, with retention and source limits',
+  '查看新鲜健康节点、延迟证据和所属策略':
+    'Inspect fresh healthy nodes, latency evidence and assigned policies',
+  '只向 Open-Box 提供 Steward 高可用订阅':
+    'Provide Open-Box with the Steward healthy-node subscription only',
+  '查看 Open-Box 节点目录治理、事件与预算':
+    'Review Open-Box catalog governance, events and probe budget',
   '输入局域网访问 token。': 'Enter the token for LAN access.',
   订阅与节点管理: 'Subscription and node management',
   管理令牌: 'Management token',

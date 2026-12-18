@@ -1,4 +1,5 @@
 import {test, expect} from './fixtures.mjs'
+import {navigateTo} from './navigation.mjs'
 import {selectSettingsCategory} from './settings-navigation.mjs'
 
 test('category switches preserve all settings drafts and guard hidden edits without saving or rereading', async ({page}) => {
@@ -29,7 +30,16 @@ test('category switches preserve all settings drafts and guard hidden edits with
   const initialRequests = [...requests]
 
   let prompts = 0
-  page.on('dialog', async dialog => { prompts++; await dialog.dismiss() })
+  const cancel = async action => {
+    const dialog = page.waitForEvent('dialog')
+    const operation = action()
+    const prompt = await dialog
+    prompts++
+    await prompt.dismiss()
+    await operation
+    await expect(page).toHaveURL(/#\/settings$/)
+    return prompt.type()
+  }
   for (const category of ['storage', 'appearance', 'runtime', 'connection', 'intelligence']) {
     await selectSettingsCategory(page, category)
     await expect(page.locator('.settings-category:not([hidden])')).toHaveCount(1)
@@ -45,8 +55,7 @@ test('category switches preserve all settings drafts and guard hidden edits with
 
   // All dirty forms are hidden here; their page-leave guards must still be registered.
   await selectSettingsCategory(page, 'appearance')
-  await page.getByRole('button', {name:'节点目录', exact:true}).click()
-  await expect(page).toHaveURL(/#\/settings$/)
+  await cancel(() => navigateTo(page, '节点目录'))
   expect(prompts).toBe(1)
   await selectSettingsCategory(page, 'intelligence')
   await expect(key).toHaveValue('category-draft-ip-secret')

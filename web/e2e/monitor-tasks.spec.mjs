@@ -146,7 +146,7 @@ test.describe.serial('real multi-task monitoring', () => {
 
   test('desktop and mobile views retain navigation, capacity and console health', async ({page,request},info) => {
     await reset(request);await page.goto('/#/monitor');await choose(page,names[0])
-    await expect(page).toHaveTitle('Mihomo Smart Selector')
+    await expect(page).toHaveTitle('Node Steward · 节点管家')
     await expect(page.getByRole('heading',{name:'策略组监控',exact:true})).toBeVisible()
     await page.getByText('共享探测与存储',{exact:true}).click()
     await expect(page.getByText(/按 3 个运行任务、6 个候选估算共享保留容量/)).toBeVisible()
