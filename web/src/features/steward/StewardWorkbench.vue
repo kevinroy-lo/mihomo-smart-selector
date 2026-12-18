@@ -301,8 +301,50 @@ function runSelectedPolicy(id: string) {
                       : ''
                 "
                 ><i />{{ status(source) }}</span
-              ></header
-            >
+              >
+              <div
+                class="source-actions"
+                role="group"
+                :aria-label="`${source.name} 操作`"
+              >
+                <button
+                  aria-label="编辑"
+                  title="编辑"
+                  @click="resetSource(source)"
+                >
+                  <Pencil :size="15" />
+                </button>
+                <button
+                  v-if="source.enabled"
+                  :disabled="saving"
+                  aria-label="更新"
+                  title="更新"
+                  @click="mutateSource('refresh', source)"
+                >
+                  <RefreshCw :size="15" />
+                </button>
+                <button
+                  :disabled="saving"
+                  :aria-label="source.enabled ? '停用' : '启用'"
+                  :title="source.enabled ? '停用' : '启用'"
+                  @click="mutateSource('edit', source, true)"
+                >
+                  <component
+                    :is="source.enabled ? CirclePause : CirclePlay"
+                    :size="16"
+                  />
+                </button>
+                <button
+                  class="danger-action"
+                  :disabled="saving"
+                  aria-label="删除"
+                  title="删除"
+                  @click="mutateSource('remove', source)"
+                >
+                  <Trash2 :size="15" />
+                </button>
+              </div>
+            </header>
             <template v-if="source.stats && source.enabled">
               <div class="source-reading"
                 ><span
@@ -335,27 +377,6 @@ function runSelectedPolicy(id: string) {
               v-else
               class="source-note"
               >{{ source.enabled ? '等待后台同步与分批测速' : '已保留地址，暂不参与筛选' }}</p
-            >
-            <footer class="source-actions"
-              ><button @click="resetSource(source)"><Pencil :size="14" />编辑</button
-              ><button
-                v-if="source.enabled"
-                :disabled="saving"
-                @click="mutateSource('refresh', source)"
-                ><RefreshCw :size="14" />更新</button
-              ><button
-                :disabled="saving"
-                @click="mutateSource('edit', source, true)"
-                ><component
-                  :is="source.enabled ? CirclePause : CirclePlay"
-                  :size="15"
-                />{{ source.enabled ? '停用' : '启用' }}</button
-              ><button
-                class="danger-action"
-                :disabled="saving"
-                @click="mutateSource('remove', source)"
-                ><Trash2 :size="14" />删除</button
-              ></footer
             >
           </article>
         </div>

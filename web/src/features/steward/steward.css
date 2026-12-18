@@ -245,7 +245,7 @@
 }
 .source-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   margin-top: 16px;
 }
@@ -253,14 +253,15 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px;
+  padding: 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--surface-muted);
+  background: var(--surface);
 }
 .source-card > header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   min-width: 0;
 }
@@ -361,17 +362,15 @@
 .source-actions {
   display: flex;
   gap: 2px;
-  margin-top: auto;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
+  margin-left: auto;
+  flex: none;
 }
 .source-actions button {
-  flex: 1;
+  width: 36px;
   min-height: 36px;
-  padding-inline: 5px;
+  padding: 0;
   border-color: transparent;
   background: transparent;
-  font-size: 12px;
 }
 .steward-empty {
   display: grid;
