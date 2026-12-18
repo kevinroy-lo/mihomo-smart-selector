@@ -63,8 +63,10 @@ class Conversion(unittest.TestCase):
             kind=row['type'];expected=next(p for p in CASES if p['type']==kind)
             self.assertEqual(row,dict(expected,name=row['name']))
             if kind=='vmess':
-                v=json.loads(base64.b64decode(uri.removeprefix('vmess://'),validate=True))
-                self.assertEqual([v[k] for k in ('ps','id','add','port','tls','sni','net','path','host')],[row['name'],UID,V['server'],'443','tls','test.invalid','ws',WS['path'],'ws.invalid']);continue
+                vmess_payload=uri.removeprefix('vmess://').split('#',1)[0]
+                v=json.loads(base64.b64decode(vmess_payload,validate=True))
+                self.assertEqual([v[k] for k in ('ps','id','add','port','tls','sni','net','path','host')],[row['name'],UID,V['server'],'443','tls','test.invalid','ws',WS['path'],'ws.invalid'])
+                self.assertEqual(url.unquote(uri.split('#',1)[1]),row['name']);continue
             u=url.urlsplit(uri);q=url.parse_qs(u.query)
             self.assertEqual((u.scheme,u.hostname,u.port,url.unquote(u.fragment)),(kind,row['server'],row['port'],row['name']))
             if kind=='vless':

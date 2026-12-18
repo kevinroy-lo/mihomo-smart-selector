@@ -86,7 +86,7 @@ def outbound_to_uri(ob):
             payload["tls"] = "tls"
             payload["sni"] = sni
         return "vmess://" + base64.b64encode(
-            json.dumps(payload, ensure_ascii=False).encode("utf-8")).decode("ascii")
+            json.dumps(payload, ensure_ascii=False).encode("utf-8")).decode("ascii") + "#" + name
 
     if kind in ("http", "socks"):
         # 原样传递：Open-Box 用这些字段连通后才标记 alive，字符串 "null"/"None"
