@@ -12,7 +12,7 @@ services:
       - /vol1/1000/Docker/node-steward/config/governance-share.env
     environment:
       TZ: Asia/Shanghai
-      OPENBOX_BASE_URL: http://iStoreOS:3036
+      OPENBOX_BASE_URL: http://192.168.3.1:3036
       OPENBOX_PASSWORD_FILE: /run/secrets/openbox_password
       OPENBOX_ALLOW_CONTROLLER_WRITE: "false"
       GOVERNANCE_DATA_DIR: /data/governance
