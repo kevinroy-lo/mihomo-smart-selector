@@ -18,7 +18,39 @@ class Checks(unittest.TestCase):
             self.assertEqual(b['counts']['AI'],3)
             names=[x['name'] for x in yaml.safe_load(b['openbox'])['proxies']]
             self.assertEqual(names,[url.unquote(x.split('#')[1]) for x in base64.b64decode(b['sr']).decode().splitlines()]);self.assertEqual(len(set(names)),3)
-            self.assertIsNone(tick(Path(d),{'sources':[]},NOW+121,lambda _:RAW,Fake));self.assertFalse((Path(d)/'current.json').exists())
+            self.assertIsNone(tick(Path(d),{'sources':[]},NOW+121,lambda _:RAW,Fake));self.assertTrue((Path(d)/'current.json').exists())
+
+    def test_health_history_and_publication_manifest(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder=Path(d)
+            snap=tick(folder,CFG,NOW,lambda _:RAW,Fake)
+            self.assertIsNotNone(snap)
+            manifest=json.loads((folder/'publication.json').read_text())
+            self.assertEqual(manifest['total'],snap['total'])
+            self.assertEqual(len(json.loads((folder/'publication-history.json').read_text())),1)
+
+    def test_candidate_is_not_reported_as_verified(self):
+        nodes=entries(RAW,'a');state={'nodes':{},'sources':{'a':{}}}
+        for key in nodes:
+            record(state['sources']['a'],state['nodes'].setdefault(key,{}),'base',55,NOW)
+        policies=[dict(id='ALL',region='',services=[],keep=6,per_source=6),dict(id='HK',region='HK',services=[],keep=6,per_source=6)]
+        snap,selection=publish_with_policies_details(nodes,state,NOW,required=['ALL'],policies=policies)
+        self.assertTrue(all('HK' in row['verified_policies'] for row in selection))
+        for key in nodes:
+            state['nodes'][key]={}
+        snap,selection=publish_with_policies_details(nodes,state,NOW,required=['HK'],policies=policies)
+        self.assertTrue(all('HK' in row['candidate_policies'] and 'HK' not in row['verified_policies'] for row in selection))
+
+    def test_success_rate_and_proxy_name_independent_dedupe(self):
+        a=entries(json.dumps({'proxies':[dict(P[0],name='香港-01')]}),'a')
+        b=entries(json.dumps({'proxies':[dict(P[0],name='香港-02')]}),'b')
+        nodes={**a,**b};state={'nodes':{},'sources':{'a':{},'b':{}}}
+        for key,(sid,_,_) in nodes.items():
+            e=state['nodes'].setdefault(key,{})
+            record(state['sources'][sid],e,'base',50 if sid=='a' else 70,NOW)
+        snap=publish(nodes,state,NOW)
+        self.assertEqual(snap['total'],1)
+        self.assertEqual(snap['counts']['ALL'],1)
     def test_service(self):
         nodes=entries(RAW,'a');s={};st=dict(nodes={},sources={'a':s})
         for k in nodes:

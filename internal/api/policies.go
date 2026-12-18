@@ -119,7 +119,7 @@ func loadPolicyDocument() (policyDocument, []byte, error) {
 	path := policiesPath()
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		if err := writeAtomicJSON(path, map[string]any{"policies": defaultPolicies()}, 0600); err != nil {
+		if err := writeAtomicJSON(path, map[string]any{"policies": defaultPolicies()}, 0644); err != nil {
 			return policyDocument{}, nil, err
 		}
 		raw, err = os.ReadFile(path)
@@ -283,7 +283,7 @@ func (s *Server) managePolicies(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		request := map[string]any{"policy_id": selected.ID, "requested_at": time.Now().UTC()}
-		if err := writeAtomicJSON(runPath(), request, 0600); err != nil {
+		if err := writeAtomicJSON(runPath(), request, 0644); err != nil {
 			http.Error(w, "无法提交测速批次", 503)
 			return
 		}
@@ -344,7 +344,7 @@ func (s *Server) managePolicies(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"message": err.Error()})
 			return
 		}
-		if err := writeAtomicJSON(policiesPath(), map[string]any{"policies": payload.Policies}, 0600); err != nil {
+		if err := writeAtomicJSON(policiesPath(), map[string]any{"policies": payload.Policies}, 0644); err != nil {
 			http.Error(w, "write failed", 503)
 			return
 		}
@@ -361,16 +361,22 @@ func (s *Server) managePolicies(w http.ResponseWriter, r *http.Request) {
 }
 
 type publicPoolNode struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Source      string   `json:"source"`
-	Region      string   `json:"region"`
-	Protocol    string   `json:"protocol"`
-	Score       *float64 `json:"score"`
-	DelayMS     int      `json:"delay_ms"`
-	SuccessRate *float64 `json:"success_rate"`
-	Policies    []string `json:"policies"`
-	LastProbe   int64    `json:"last_probe"`
+	ID                  string   `json:"id"`
+	Name                string   `json:"name"`
+	Source              string   `json:"source"`
+	Region              string   `json:"region"`
+	Protocol            string   `json:"protocol"`
+	Score               *float64 `json:"score"`
+	DelayMS             int      `json:"delay_ms"`
+	SuccessRate         *float64 `json:"success_rate"`
+	Policies            []string `json:"policies"`
+	LastProbe           int64    `json:"last_probe"`
+	Health              string   `json:"health"`
+	VerifiedPolicies    []string `json:"verified_policies"`
+	CandidatePolicies   []string `json:"candidate_policies"`
+	Attempts            int      `json:"attempts"`
+	Successes           int      `json:"successes"`
+	ConsecutiveFailures int      `json:"consecutive_failures"`
 }
 
 type publicPool struct {
@@ -407,6 +413,15 @@ func readPublicPool() (publicPool, error) {
 		seen[node.ID] = true
 		if node.Name == "" || len([]rune(node.Name)) > 160 || strings.ContainsAny(node.Name, "\r\n	") {
 			return publicPool{}, fmt.Errorf("invalid pool node name")
+		}
+		if node.Health == "" {
+			node.Health = "candidate"
+		}
+		if node.Health != "verified" && node.Health != "candidate" {
+			return publicPool{}, fmt.Errorf("invalid pool health")
+		}
+		if len(node.VerifiedPolicies) > 16 || len(node.CandidatePolicies) > 16 || node.Attempts < 0 || node.Successes < 0 || node.Successes > node.Attempts || node.ConsecutiveFailures < 0 {
+			return publicPool{}, fmt.Errorf("invalid pool health evidence")
 		}
 		if node.Source == "" || len([]rune(node.Source)) > 128 || strings.ContainsAny(node.Source, "\r\n	") {
 			return publicPool{}, fmt.Errorf("invalid pool source")

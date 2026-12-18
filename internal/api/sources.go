@@ -60,6 +60,10 @@ func saveInputs(path string, c inputList) error {
 	defer os.Remove(f.Name())
 	err = json.NewEncoder(f).Encode(c)
 	if err == nil {
+		// Subscription URLs may contain private tokens; only the service UID needs access.
+		err = f.Chmod(0600)
+	}
+	if err == nil {
 		err = f.Sync()
 	}
 	closeErr := f.Close()

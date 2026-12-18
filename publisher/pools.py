@@ -8,6 +8,13 @@ SERVICES=('youtube','spotify')+AI
 def ident(obj):
     return hashlib.sha256(json.dumps(obj,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
+
+def proxy_ident(proxy):
+    """Identify a proxy by connection material, never by its display name."""
+    value=dict(proxy)
+    value.pop('name',None)
+    return ident(value)
+
 def normalize(p):
     kind=p['type']
     host=p['server']
@@ -75,6 +82,19 @@ def current_base(source,e,now):
 def record(source,e,service,ms,now):
     # None means probe infrastructure unavailable. Never charge the source.
     if ms is None:return
+    recent=e.setdefault('recent',{})
+    samples=recent.setdefault(service,[])
+    samples=(samples+[ms])[-12:]
+    recent[service]=samples
+    metric=e.setdefault('metrics',{}).setdefault(service,{})
+    metric['attempts']=int(metric.get('attempts',0))+1
+    metric['last_at']=now
+    metric['last_ms']=ms
+    if ms>0:
+        metric['successes']=int(metric.get('successes',0))+1
+        metric['consecutive_failures']=0
+    else:
+        metric['consecutive_failures']=int(metric.get('consecutive_failures',0))+1
     if service=='base':
         if ms<=0 or not current_base(source,e,now):
             for k in SERVICES:e.pop(k,None)
@@ -108,8 +128,13 @@ def due(e,k,t):
     return not r or t-r['at'] >= (600 if not r['fail'] else min(14400,600*2**min(5,r['fail']-1)))
 
 def rank(e):
-    a=e['samples'];b=[x for x in a if x>0];m=statistics.median(b)
-    return m+statistics.median(abs(x-m) for x in b)+1200*(len(a)-len(b)+1)/(len(a)+2)
+    a=e.get('samples',[]);b=[x for x in a if x>0]
+    if not b:return 10**9
+    m=statistics.median(b)
+    attempts=int(e.get('metrics',{}).get('base',{}).get('attempts',len(a)))
+    successes=int(e.get('metrics',{}).get('base',{}).get('successes',len(b)))
+    failure_penalty=500*(1-(successes/max(1,attempts)))
+    return m+statistics.median(abs(x-m) for x in b)+1200*(len(a)-len(b)+1)/(len(a)+2)+failure_penalty
 
 def _rank_for(evidence):
     if not any(value > 0 for value in evidence.get('samples', [])):
@@ -121,6 +146,23 @@ def label_expiry(e,label):
     if label=='AI':return min(e[k]['at'] for k in AI if e.get(k,{}).get('at'))+3600
     if label in [k.upper() for k in SERVICES]:return e.get(label.lower(),{}).get('at',0)+3600
     return e.get('base',{}).get('at',0)+1800
+
+
+def health_summary(e,service='base'):
+    metric=e.get('metrics',{}).get(service,{})
+    recent=e.get('recent',{}).get(service,[])
+    if service=='base' and not recent:
+        recent=e.get('samples',[])
+    attempts=len(recent) or int(metric.get('attempts',0))
+    successes=sum(1 for value in recent if value>0) if recent else int(metric.get('successes',0))
+    return dict(
+        attempts=attempts,
+        successes=successes,
+        success_rate=round(successes/attempts,3) if attempts else None,
+        consecutive_failures=int(metric.get('consecutive_failures',0)),
+        last_at=int(metric.get('last_at',e.get(service,{}).get('at',0) or 0)),
+        last_ms=int(metric.get('last_ms',e.get(service,{}).get('ms',0) or 0)),
+    )
 
 def _output_name(proxy,names,fingerprint):
     base=str(proxy.get('name') or fingerprint[:12]).strip() or fingerprint[:12]
@@ -139,7 +181,7 @@ def publish(nodes,state,now,required=('ALL',),limit=6):
         if source.get('level') or not current_base(source,e,now):continue
         labels=['ALL']+([region] if region else [])+[k.upper() for k in SERVICES if valid(e,k,now)]
         if all(valid(e,k,now) for k in AI):labels.append('AI')
-        rec=records.setdefault(ident(p),{'rows':[],'tags':set()})
+        rec=records.setdefault(proxy_ident(p),{'rows':[],'tags':set()})
         rec['rows'].append((rank(e),sid,key,e,frozenset(labels)))
         rec['tags'].update(labels)
     # Identical node configs from several sources share one output entry and
@@ -176,10 +218,15 @@ def publish(nodes,state,now,required=('ALL',),limit=6):
     return dict(at=now,expires=expiry,counts=counts,total=len(sr),cooling=sum(bool(s.get('level')) for s in state['sources'].values()),openbox=body,sr=base64.b64encode(('\n'.join(sr)+'\n').encode()).decode())
 
 
-def policy_matches(policy, region, evidence, now):
+def policy_matches(policy, region, evidence, now, source=None):
     """Return whether a node has the evidence required by one publish policy."""
     wanted_region = str(policy.get('region') or '').upper()
     if wanted_region and wanted_region != str(region or '').upper():
+        return False
+    if source is not None:
+        if not current_base(source,evidence,now):
+            return False
+    elif not valid(evidence,'base',now):
         return False
     services = tuple(str(item).lower() for item in policy.get('services') or ())
     return all(valid(evidence, service, now) for service in services)
@@ -230,8 +277,8 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         labels = ['ALL'] + ([region] if region else []) + [k.upper() for k in SERVICES if valid(e, k, now)]
         if all(valid(e, k, now) for k in AI):
             labels.append('AI')
-        rec = records.setdefault(ident(p), {'rows': [], 'tags': set(), 'policy_tags': set()})
-        policy_tags = {item['id'] for item in policy_specs if policy_matches(item, region, e, now)}
+        rec = records.setdefault(proxy_ident(p), {'rows': [], 'tags': set(), 'policy_tags': set()})
+        policy_tags = {item['id'] for item in policy_specs if policy_matches(item, region, e, now, source)}
         candidate_tags = {
             item['id'] for item in policy_specs
             if (
@@ -306,7 +353,22 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
             if eligible:
                 observed_expiry = max(label_expiry(row[3], tag) for row in eligible)
                 expiry = min(expiry, max(observed_expiry, now + 600))
-        selection.append(dict(fingerprint=fp, key=key, policies=sorted(tags)))
+        verified=[];candidate=[]
+        selected_evidence=state['nodes'].get(key,{})
+        selected_source=state['sources'].get(nodes[key][0],{})
+        for tag in tags:
+            spec=next((item for item in policy_specs if item['id']==tag),None)
+            if spec and policy_matches(spec,nodes[key][2],selected_evidence,now,selected_source):
+                verified.append(tag)
+            elif tag in ('US','HK','JP','SG','YOUTUBE'):
+                candidate.append(tag)
+        base_health=health_summary(selected_evidence,'base')
+        selection.append(dict(
+            fingerprint=fp,key=key,policies=sorted(tags),verified_policies=sorted(verified),
+            candidate_policies=sorted(candidate),health='verified' if verified else 'candidate',
+            score=None if _rank_for(selected_evidence)>=10**9 else round(float(_rank_for(selected_evidence)),1),
+            base=base_health,
+        ))
         output = dict(proxy)
         output['name'] = _output_name(output, names, fp)
         sr.append(normalize(output))

@@ -2,6 +2,7 @@ package api
 
 import (
 	"github.com/Uddoo/mihomo-smart-selector/internal/config"
+	"github.com/Uddoo/mihomo-smart-selector/internal/feed"
 	"github.com/Uddoo/mihomo-smart-selector/internal/model"
 	"net/http"
 	"strconv"
@@ -17,6 +18,12 @@ func (s *Server) route(writer http.ResponseWriter, request *http.Request) {
 	switch {
 	case request.URL.Path == "/api/v1/subscriptions/sources" || request.URL.Path == "/api/v1/subscriptions/links":
 		s.manageSources(writer, request)
+	case request.URL.Path == "/api/v1/publication" && request.Method == http.MethodGet:
+		if s.config.APIToken == "" || subtleToken(request, s.config.APIToken) != 1 {
+			writeError(writer, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		feed.ServeMeta(writer, request)
 	case request.URL.Path == "/api/v1/policies" || strings.HasPrefix(request.URL.Path, "/api/v1/policies/"):
 		s.managePolicies(writer, request)
 	case request.URL.Path == "/api/v1/pool" && request.Method == http.MethodGet:

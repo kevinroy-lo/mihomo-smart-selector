@@ -72,6 +72,17 @@ func TestPolicyAPIUsesRevisionAndKeepsPoolPublic(t *testing.T) {
 	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "password") || strings.Contains(response.Body.String(), "uuid") {
 		t.Fatalf("pool response = %d %s", response.Code, response.Body.String())
 	}
+	manifest := `{"revision":"r1","at":1800000000,"expires":1800000600,"counts":{"ALL":1},"total":1,"cooling":0,"selection":[{"name":"HK-01","health":"verified","policies":["ALL"],"verified_policies":["ALL"],"candidate_policies":[],"score":40,"base":{"attempts":5,"successes":5,"success_rate":1}}],"sources":{},"source_revision":"s1"}`
+	if err := os.WriteFile(filepath.Join(dir, "publication.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := request(http.MethodGet, "/api/v1/publication", nil, false).Code; got != http.StatusUnauthorized {
+		t.Fatalf("unauthorized publication status = %d", got)
+	}
+	response = request(http.MethodGet, "/api/v1/publication", nil, true)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"verified_policies"`) || strings.Contains(response.Body.String(), `"password"`) {
+		t.Fatalf("publication manifest response = %d %s", response.Code, response.Body.String())
+	}
 
 	runBody := []byte(`{"policy_id":"ALL"}`)
 	response = request(http.MethodPost, "/api/v1/policies/run", runBody, true)

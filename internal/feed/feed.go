@@ -70,3 +70,26 @@ func ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/yaml")
 	w.Write([]byte(snap.Openbox))
 }
+
+// ServeMeta exposes the explainable selection manifest to the authenticated API
+// layer without ever returning proxy credentials.
+func ServeMeta(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	dir := os.Getenv("STEWARD_FEED_DIR")
+	if dir == "" || r.Method != http.MethodGet || r.URL.RawQuery != "" {
+		http.NotFound(w, r)
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "publication.json"))
+	if err != nil {
+		http.Error(w, "publication unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var meta map[string]any
+	if json.Unmarshal(raw, &meta) != nil {
+		http.Error(w, "publication unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(meta)
+}

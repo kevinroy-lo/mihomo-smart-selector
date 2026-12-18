@@ -1,7 +1,7 @@
 import os, time, json, secrets, tempfile, subprocess, fcntl, urllib.request as u, urllib.parse as url, yaml
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from pools import SERVICES, normalize, ident, publish, publish_with_policies_details, current_base, due, record, rank, valid
+from pools import SERVICES, normalize, ident, publish, publish_with_policies_details, current_base, due, record, rank, valid, health_summary
 import re, http.cookiejar
 from formats import parse_payload, singbox_outbound
 TARGETS={'base':('https://www.gstatic.com/generate_204',204),'youtube':('https://www.youtube.com/generate_204',204),'spotify':('https://open.spotify.com/',200),'chatgpt':('https://chatgpt.com/',200),'gemini':('https://gemini.google.com/',200),'claude':('https://claude.ai/robots.txt',200)}
@@ -23,6 +23,38 @@ def atomic(file,obj):
     with tempfile.NamedTemporaryFile('w',dir=file.parent,delete=False,encoding='utf-8') as f:
         json.dump(obj,f,separators=(',',':'),ensure_ascii=False);f.flush();os.fsync(f.fileno())
     os.replace(f.name,file)
+
+
+def write_publication_artifacts(folder, snapshot, selection, state, cfg, nodes):
+    """Persist explainable selection/audit data without proxy credentials."""
+    manifest=[]
+    for row in selection or []:
+        item=dict(row)
+        node=nodes.get(row.get('key'),(None,{},''))
+        item['name']=str(node[1].get('name','节点'))[:160]
+        item['region']=str(node[2] or '')
+        item.pop('key',None)
+        item.pop('fingerprint',None)
+        manifest.append(item)
+    artifact=dict(
+        revision=ident({'at':snapshot.get('at'), 'openbox':snapshot.get('openbox','')}),
+        at=snapshot.get('at',0),expires=snapshot.get('expires',0),
+        counts=snapshot.get('counts',{}),total=snapshot.get('total',0),
+        cooling=snapshot.get('cooling',0),selection=manifest,
+        sources={sid:{'level':int(src.get('level',0)),'until':int(src.get('until',0)),
+                      'errors':int(src.get('errors',0)),'at':int(src.get('at',0))}
+                 for sid,src in state.get('sources',{}).items()},
+        source_revision=cfg.get('_revision',''),
+    )
+    atomic(folder/'publication.json',artifact)
+    history_path=folder/'publication-history.json'
+    try:
+        history=json.loads(history_path.read_text(encoding='utf-8'))
+        if not isinstance(history,list): history=[]
+    except (FileNotFoundError,json.JSONDecodeError,OSError):
+        history=[]
+    history.append({key:artifact[key] for key in ('revision','at','expires','counts','total','cooling','source_revision')})
+    atomic(history_path,history[-30:])
 
 
 POLICY_REGIONS={'','US','HK','JP','SG','TW','KR','UK','DE','CN'}
@@ -126,6 +158,7 @@ def policy_due_jobs(nodes,state,now,policy,budget=None):
 
 def pool_view(nodes,state,now,selection,cfg):
     source_names={ident(spec.get('url','')):spec.get('name','未命名来源') for spec in cfg.get('sources',[])}
+    selection_by_key={item.get('key'):item for item in selection if item.get('key')}
     rows=[]
     for selected in selection:
         key=selected['key']
@@ -141,13 +174,19 @@ def pool_view(nodes,state,now,selection,cfg):
         if source.get('level',0)>0 or (not current_base(source,evidence,now) and not candidate_policy): continue
         samples=[value for value in evidence.get('samples',[]) if isinstance(value,(int,float)) and value>0]
         success=sum(1 for value in evidence.get('samples',[]) if value>0)
+        base_health=health_summary(evidence,'base')
         rows.append(dict(id=key[:16],name=str(proxy.get('name','节点'))[:160],
                          source=source_names.get(sid,sid[:12]),region=region or '未识别',
                          protocol=str(proxy.get('type','')),
                          score=round(float(rank(evidence)),1) if samples else None,
-                         delay_ms=evidence.get('base',{}).get('ms',0),
-                         success_rate=round(success/len(evidence.get('samples',[])),3) if evidence.get('samples') else None,
-                         policies=selected['policies'],last_probe=evidence.get('base',{}).get('at',0)))
+                         delay_ms=base_health['last_ms'],
+                         success_rate=base_health['success_rate'],
+                         policies=selected['policies'],last_probe=base_health['last_at'],
+                         health=selection_by_key.get(key,{}).get('health','candidate'),
+                         verified_policies=selection_by_key.get(key,{}).get('verified_policies',[]),
+                         candidate_policies=selection_by_key.get(key,{}).get('candidate_policies',[]),
+                         attempts=base_health['attempts'],successes=base_health['successes'],
+                         consecutive_failures=base_health['consecutive_failures']))
     rows.sort(key=lambda row:(row['score'] is None,row['score'] or 0,row['name']))
     return dict(at=now,total=len(rows),nodes=rows)
 
@@ -312,9 +351,20 @@ def catalog(cfg,state,now,get=fetch):
             if now>=s.get('next',0):
                 try:
                     parsed=openbox_catalog(spec,now)
+                    previous=s.get('cache',{})
+                    if len(previous)>=40 and len(parsed)<max(10,len(previous)//4):
+                        digest=ident(sorted(parsed))
+                        if s.get('small_catalog_digest')==digest:
+                            s['small_catalog_count']=int(s.get('small_catalog_count',0))+1
+                        else:
+                            s['small_catalog_digest']=digest;s['small_catalog_count']=1
+                        if s['small_catalog_count']<3:
+                            raise ValueError('Open-Box refresh returned an unexpectedly small catalog')
+                    s.pop('small_catalog_count',None);s.pop('small_catalog_digest',None)
                     s.update(cache=parsed,at=now,next=now+60,errors=0)
                 except Exception as exc:
-                    s['errors']=s.get('errors',0)+1;s['next']=now+60
+                    s['errors']=s.get('errors',0)+1
+                    s['next']=now+min(3600,60*2**min(5,s['errors']-1))
                     print('Open-Box source refresh failed:',type(exc).__name__,flush=True)
         elif now>=s.get('next',0) or spec.get('refresh',0)!=s.get('refresh',0):
             s['refresh']=spec.get('refresh',0)
@@ -538,10 +588,12 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
         else:
             snap=publish(nodes,state,now,required=cfg.get('required',['ALL']))
     except ValueError:
-        dest.unlink(missing_ok=True);return None
+        # A partial or empty round must never remove the last known-good feed.
+        return None
     atomic(dest,snap)
     if policies:
         atomic(folder/'pool.json',pool_view(nodes,state,now,selection or [],cfg))
+        write_publication_artifacts(folder,snap,selection or [],state,cfg,nodes)
     return snap
 
 if __name__=='__main__':
