@@ -135,7 +135,7 @@ def pool_view(nodes,state,now,selection,cfg):
         source=state['sources'].get(sid,{})
         evidence=state['nodes'].get(key,{})
         candidate_policy = any(
-            policy in {'US', 'HK', 'JP', 'SG'}
+            policy in {'US', 'HK', 'JP', 'SG', 'YOUTUBE'}
             for policy in selected.get('policies', [])
         )
         if source.get('level',0)>0 or (not current_base(source,evidence,now) and not candidate_policy): continue
