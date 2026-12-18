@@ -119,7 +119,7 @@ def _rank_for(evidence):
 
 def label_expiry(e,label):
     if label=='AI':return min(e[k]['at'] for k in AI if e.get(k,{}).get('at'))+3600
-    if label in [k.upper() for k in SERVICES]:return e[label.lower()]['at']+3600
+    if label in [k.upper() for k in SERVICES]:return e.get(label.lower(),{}).get('at',0)+3600
     return e.get('base',{}).get('at',0)+1800
 
 def _output_name(proxy,names,fingerprint):
@@ -218,8 +218,11 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         if source.get('level'):
             continue
         candidate_region = any(
-            item.get('id') in ('US', 'HK', 'JP', 'SG')
-            and item.get('region') == str(region or '').upper()
+            (
+                item.get('id') in ('US', 'HK', 'JP', 'SG')
+                and item.get('region') == str(region or '').upper()
+            )
+            or item.get('id') == 'YOUTUBE'
             for item in policy_specs
         )
         if not current_base(source, e, now) and not candidate_region:
@@ -231,9 +234,11 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         policy_tags = {item['id'] for item in policy_specs if policy_matches(item, region, e, now)}
         candidate_tags = {
             item['id'] for item in policy_specs
-            if item['id'] in ('US','HK','JP','SG')
-            and item['region'] == str(region or '').upper()
-            and item['keep'] > 0
+            if (
+                item['id'] in ('US','HK','JP','SG')
+                and item['region'] == str(region or '').upper()
+            ) or item['id'] == 'YOUTUBE'
+            if item['keep'] > 0
         }
         all_policy_tags = policy_tags | candidate_tags
         rec['rows'].append((_rank_for(e), sid, key, e, frozenset(labels), frozenset(all_policy_tags)))
