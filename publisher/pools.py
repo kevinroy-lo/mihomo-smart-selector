@@ -116,6 +116,15 @@ def label_expiry(e,label):
     if label in [k.upper() for k in SERVICES]:return e[label.lower()]['at']+3600
     return e['base']['at']+1800
 
+def _output_name(proxy,names,fingerprint):
+    base=str(proxy.get('name') or fingerprint[:12]).strip() or fingerprint[:12]
+    name=base
+    if name in names:
+        name=f'{base} · {fingerprint[:6]}'
+    names.add(name)
+    return name
+
+
 def publish(nodes,state,now,required=('ALL',),limit=6):
     records={}
     for key,(sid,p,region) in sorted(nodes.items()):
@@ -153,9 +162,10 @@ def publish(nodes,state,now,required=('ALL',),limit=6):
         best=min(rec['rows'],key=lambda r:(r[0],r[2]));key=best[2];p=nodes[key][1]
         for tag in tags:
             expiry=min(expiry,max(label_expiry(r[3],tag) for r in rec['rows'] if tag in r[4]))
-        name=''.join('['+k+']' for k in sorted(tags))+' '+fp[:12]
-        if name in names:raise ValueError('duplicate')
-        names.add(name);proxy=dict(p,name=name);sr.append(normalize(proxy));clash.append('  - '+json.dumps(proxy,ensure_ascii=False))
+        proxy=dict(p)
+        proxy['name']=_output_name(proxy,names,fp)
+        sr.append(normalize(proxy))
+        clash.append('  - '+json.dumps(proxy,ensure_ascii=False))
     body='proxies:\n'+'\n'.join(clash)+'\n'
     return dict(at=now,expires=expiry,counts=counts,total=len(sr),cooling=sum(bool(s.get('level')) for s in state['sources'].values()),openbox=body,sr=base64.b64encode(('\n'.join(sr)+'\n').encode()).decode())
 
@@ -270,12 +280,9 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
             eligible = [row for row in rec['rows'] if (tag in row[5] if policy_specs else tag in row[4])]
             if eligible:
                 expiry = min(expiry, max(label_expiry(row[3], tag) for row in eligible))
-        name = ''.join('[' + key + ']' for key in sorted(tags)) + ' ' + fp[:12]
-        if name in names:
-            raise ValueError('duplicate')
-        names.add(name)
         selection.append(dict(fingerprint=fp, key=key, policies=sorted(tags)))
-        output = dict(proxy, name=name)
+        output = dict(proxy)
+        output['name'] = _output_name(output, names, fp)
         sr.append(normalize(output))
         clash.append('  - ' + json.dumps(output, ensure_ascii=False))
     body = 'proxies:\n' + '\n'.join(clash) + '\n'

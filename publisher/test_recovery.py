@@ -21,7 +21,8 @@ class Recovery(unittest.TestCase):
         names=[v['name'] for v in yaml.safe_load(snap['openbox'])['proxies']]
         phone=[url.unquote(x.split('#')[1]) for x in base64.b64decode(snap['sr']).decode().splitlines()]
         self.assertEqual(names,phone)
-        self.assertEqual((len(names),sum('[AI]' in name for name in names)),(all_count,ai))
+        self.assertEqual(len(names),all_count)
+        self.assertTrue(all('[AI]' not in name and name.startswith('香港') for name in names))
     def test_outage_then_partial_service(self):
         record(self.s,self.e,'base',0,NOW+1)
         self.check(NOW+1,3,3)
@@ -68,9 +69,10 @@ class Recovery(unittest.TestCase):
         snap=publish(nodes,st,NOW)
         self.assertEqual(snap['total'],1)
         self.assertEqual([snap['counts'].get(k,0) for k in ('AI','YOUTUBE','SPOTIFY')],[1,1,1])
-        self.assertIn('[AI]',snap['openbox'])
+        self.assertNotIn('[AI]',snap['openbox'])
         name=yaml.safe_load(snap['openbox'])['proxies'][0]['name']
-        self.assertTrue(all(t in name for t in ('[AI]','[SPOTIFY]','[YOUTUBE]')))
+        self.assertEqual(name,'香港')
+        self.assertEqual(snap['counts'].get('AI'),1)
     def test_duplicate_sources_do_not_mix_ai(self):
         raw=json.dumps({'proxies':P[:1]})
         nodes={**entries(raw,'a'),**entries(raw,'b')}

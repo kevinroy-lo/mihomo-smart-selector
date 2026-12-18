@@ -218,8 +218,9 @@ def _prefix_openbox_nodes(parsed,source_name):
         if not isinstance(item,dict):
             continue
         proxy=dict(item)
-        name=str(proxy.get('name') or '节点').strip()
-        proxy['name']=f'{source_name} | {name}'
+        # Open-Box's tag is the operator's canonical rename. Keep it intact so
+        # Shadowrocket and other clients can continue matching region groups.
+        proxy['name']=str(proxy.get('name') or '节点').strip()
         out.append(proxy)
     return out
 
@@ -229,11 +230,8 @@ def _openbox_subscription_nodes(client,base,subscription):
     source_url=str(subscription.get('url') or '').strip()
     if source_url:
         try:
-            raw=fetch(source_url)
-            return _prefix_openbox_nodes(parse_payload(raw),source_name)
-        except Exception:
-            # Open-Box may be able to fetch a source through its configured
-            # proxy even when the feed container cannot reach it directly.
+            # Open-Box's preview/share path carries the operator's canonical
+            # renamed tag. It must win over the raw upstream payload.
             preview=_openbox_preview(client,base,source_url)
             nodes=[]
             items=[item for item in preview['nodes'] if isinstance(item,dict)]
@@ -246,12 +244,17 @@ def _openbox_subscription_nodes(client,base,subscription):
                         _openbox_node_share(client,base,source_url,original),source_name)
                 except (TypeError,ValueError,KeyError):
                     return []
-            # Keep the panel load bounded when a source requires one share
-            # request per node. The pool is intentionally small for the NAS.
             with ThreadPoolExecutor(max_workers=4) as pool:
                 for parsed in pool.map(share,items):
                     nodes.extend(parsed)
-            return nodes
+            if nodes:
+                return nodes
+            raise ValueError('Open-Box returned no complete renamed nodes')
+        except Exception:
+            # Fallback for a source Open-Box cannot preview. This preserves
+            # availability, while the next successful preview restores tags.
+            raw=fetch(source_url)
+            return _prefix_openbox_nodes(parse_payload(raw),source_name)
     content=subscription.get('content')
     if not isinstance(content,str) or not content.strip():
         raise ValueError('Open-Box subscription has no URL or local content')
