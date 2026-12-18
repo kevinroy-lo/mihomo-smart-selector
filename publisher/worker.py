@@ -182,30 +182,112 @@ def fetch(addr):
             return r.read(4194305)
     finally:conn.close()
 
+def _openbox_preview(client,base,source_url):
+    req=u.Request(base+'/api/openbox/subscriptions/preview',data=json.dumps({'url':source_url}).encode(),headers={'Content-Type':'application/json','Accept':'application/x-ndjson'},method='POST')
+    result=None
+    with client.open(req,timeout=60) as response:
+        for line in response:
+            try:
+                event=json.loads(line)
+            except (TypeError,ValueError):
+                continue
+            if isinstance(event.get('result'),dict):
+                result=event['result']
+    if not isinstance(result,dict) or not isinstance(result.get('nodes'),list):
+        raise ValueError('Open-Box subscription preview failed')
+    return result
+
+
+def _openbox_node_share(client,base,source_url,original_tag):
+    payload=json.dumps({'url':source_url,'originalTag':original_tag}).encode()
+    req=u.Request(base+'/api/openbox/subscriptions/node-share',data=payload,headers={'Content-Type':'application/json'},method='POST')
+    with client.open(req,timeout=20) as response:
+        result=json.load(response)
+    link=result.get('link') if isinstance(result,dict) else None
+    if not isinstance(link,str) or not link:
+        raise ValueError('Open-Box node share returned no link')
+    parsed=parse_payload(link.encode())
+    if not parsed:
+        raise ValueError('Open-Box node share returned no proxy')
+    return parsed
+
+
+def _prefix_openbox_nodes(parsed,source_name):
+    out=[]
+    for item in parsed:
+        if not isinstance(item,dict):
+            continue
+        proxy=dict(item)
+        name=str(proxy.get('name') or '节点').strip()
+        proxy['name']=f'{source_name} | {name}'
+        out.append(proxy)
+    return out
+
+
+def _openbox_subscription_nodes(client,base,subscription):
+    source_name=str(subscription.get('name') or 'Open-Box source').strip()
+    source_url=str(subscription.get('url') or '').strip()
+    if source_url:
+        try:
+            raw=fetch(source_url)
+            return _prefix_openbox_nodes(parse_payload(raw),source_name)
+        except Exception:
+            # Open-Box may be able to fetch a source through its configured
+            # proxy even when the feed container cannot reach it directly.
+            preview=_openbox_preview(client,base,source_url)
+            nodes=[]
+            items=[item for item in preview['nodes'] if isinstance(item,dict)]
+            def share(item):
+                original=str(item.get('originalTag') or '').strip()
+                if not original:
+                    return []
+                try:
+                    return _prefix_openbox_nodes(
+                        _openbox_node_share(client,base,source_url,original),source_name)
+                except (TypeError,ValueError,KeyError):
+                    return []
+            # Keep the panel load bounded when a source requires one share
+            # request per node. The pool is intentionally small for the NAS.
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                for parsed in pool.map(share,items):
+                    nodes.extend(parsed)
+            return nodes
+    content=subscription.get('content')
+    if not isinstance(content,str) or not content.strip():
+        raise ValueError('Open-Box subscription has no URL or local content')
+    return _prefix_openbox_nodes(parse_payload(content.encode()),source_name)
+
+
 def openbox_catalog(spec, now):
     base=os.environ.get('OPENBOX_BASE_URL','http://iStoreOS:3036').rstrip('/')
     password=Path(os.environ.get('OPENBOX_PASSWORD_FILE','/run/secrets/openbox_password')).read_text().strip()
-    jar=http.cookiejar.CookieJar();client=u.build_opener(u.HTTPCookieProcessor(jar))
+    jar=http.cookiejar.CookieJar();client=u.build_opener(u.ProxyHandler({}),u.HTTPCookieProcessor(jar))
     req=u.Request(base+'/api/auth/login',data=json.dumps({'password':password}).encode(),headers={'Content-Type':'application/json'},method='POST')
     with client.open(req,timeout=12) as r:
         auth=json.load(r)
     if auth.get('authenticated') is not True:raise ValueError('Open-Box authentication failed')
-    def get(path):
-        with client.open(u.Request(base+path),timeout=20) as r:return json.load(r)
-    subscriptions=get('/api/openbox/subscriptions').get('subscriptions',[])
-    enabled={x['name'] for x in subscriptions if x.get('enabled') is not False and x.get('name')!='NodeSteward高可用'}
-    config=get('/api/openbox/config/preview').get('config',{})
+    with client.open(u.Request(base+'/api/openbox/subscriptions'),timeout=20) as response:
+        subscriptions=json.load(response).get('subscriptions',[])
+    subscriptions=[
+        item for item in subscriptions
+        if isinstance(item,dict) and item.get('name')!='NodeSteward高可用'
+    ]
+    # Open-Box's enabled flag controls whether its kernel loads the
+    # subscription. Steward intentionally reads disabled records too, so
+    # the kernel can stay small while Steward keeps the managed sources.
+    def load(item):
+        try:
+            return _openbox_subscription_nodes(client,base,item)
+        except Exception as exc:
+            print('Open-Box subscription refresh failed:',type(exc).__name__,flush=True)
+            return []
     out=[]
-    for item in config.get('outbounds',[]):
-        tag=item.get('tag',''); source=tag.split(' | ',1)[0]
-        if source not in enabled:continue
-        try:p=singbox_outbound(item)
-        except (TypeError,ValueError,KeyError):continue
-        if p:
-            # Keep the source identity and exact Open-Box node tag for auditability.
-            p['name']=tag
-            out.append(p)
-    if not out:raise ValueError('Open-Box produced no convertible enabled nodes')
+    # Source-level concurrency keeps the first post-migration refresh below
+    # the worker's tick interval without flooding the low-power router.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for parsed in pool.map(load,subscriptions):
+            out.extend(parsed)
+    if not out:raise ValueError('Open-Box produced no convertible subscription nodes')
     payload=yaml.safe_dump({'proxies':out},allow_unicode=True,sort_keys=False).encode()
     return entries(payload,ident(spec['url']))
 
