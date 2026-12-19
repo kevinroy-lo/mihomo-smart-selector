@@ -146,14 +146,19 @@ def policy_due_jobs(nodes,state,now,policy,budget=None):
         if source.get('level',0)>0: continue
         evidence=state['nodes'].setdefault(key,{})
         base_ok=current_base(source,evidence,now)
+        # An explicit regional batch exists to fill an evidence shortage. Put
+        # nodes without a fresh successful base result first; the previous
+        # ordering put healthy nodes (priority 0) ahead of the shortage and
+        # repeatedly spent the batch on the same already-verified entries.
         if not base_ok:
-            candidates.append((1,0,key,'base'))
+            last_at=int((evidence.get('base',{}) or {}).get('at',0) or 0)
+            candidates.append((0,last_at,key,'base'))
             continue
         if services:
             for service in services:
-                candidates.append((0,evidence.get(service,{}).get('at',0),key,service))
+                candidates.append((1,evidence.get(service,{}).get('at',0),key,service))
         else:
-            candidates.append((0,evidence.get('base',{}).get('at',0),key,'base'))
+            candidates.append((1,evidence.get('base',{}).get('at',0),key,'base'))
     candidates.sort(key=lambda row:(row[0],row[1],row[2],row[3]))
     unique=[]
     seen=set()

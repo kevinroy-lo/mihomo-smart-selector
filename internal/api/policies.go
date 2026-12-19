@@ -179,8 +179,8 @@ func validatePolicies(policies []probePolicy) error {
 		if p.Keep < 1 || p.Keep > 128 {
 			return fmt.Errorf("每个策略保留节点数需为 1..128")
 		}
-		if p.PerSource < 1 || p.PerSource > 32 {
-			return fmt.Errorf("单一来源节点上限需为 1..32")
+		if p.PerSource < 1 || p.PerSource > 128 {
+			return fmt.Errorf("单一来源节点上限需为 1..128")
 		}
 		if p.BatchSize < 1 || p.BatchSize > 100 {
 			return fmt.Errorf("每批测试数需为 1..100")
