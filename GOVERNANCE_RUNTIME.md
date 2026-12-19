@@ -30,6 +30,7 @@ Environment (only these values are read by the governance package):
 - `GOVERNANCE_BIND` — loopback listen address for the standalone governance service (optional when embedded)
 - `OPENBOX_ALLOW_CONTROLLER_WRITE` — defaults false. Leave false while Open-Box native groups own routing.
 - `OPENBOX_DISABLED_SOURCE_REFRESH` — host-side scheduler setting; original Open-Box source subscriptions can remain `enabled=false` so their nodes stay out of the kernel while `/root/scripts/openbox-disabled-subscription-refresh.py` calls the official refresh endpoint and keeps their cached content current for Steward.
+- `OPENBOX_GROUP_SYNC` — `/root/scripts/openbox-node-steward-group-sync.py` reconciles managed groups from the current `NodeSteward高可用` catalog. `Steward-所有-自动` is a high-availability group and only accepts names whose every matching `pool.json` row has `verified_policies` containing `ALL`; regional groups may retain candidate fill-ins while they are being replenished.
 
 ## Disabled source subscriptions and automatic updates
 
@@ -43,6 +44,10 @@ The scheduler preserves `enabled=false`, fills a conservative six-hour `autoUpda
 
 The publisher continues to read the refreshed disabled records through Open-Box preview/node-share. Verify both layers after changing the scheduler: the source `updatedAt/nodeCount`, then Feed `state.json/current.json` and the Open-Box canonical-name scan. Do not enable all original subscriptions as a workaround; that reintroduces the full upstream catalog into the Open-Box kernel.
 
+## High-availability boundary
+
+`candidate_policies` means the node is a regional or service replacement candidate. It is not a successful health result. `verified_policies` records a fresh successful probe for the named policy. The one-minute group reconciler copies candidates into regional groups while each pool is being replenished, but it filters `Steward-所有-自动` to strict `ALL` verification. The aggregate group also uses `https://www.gstatic.com/generate_204` with expected status `204`, matching Steward's base probe. After each Feed rotation, verify the group member count, `alive` state, group delay response, and `NON_STRICT=[]` before treating the group as high availability.
+
 ## Responsibility boundary
 
 | Layer | Owner while observe mode |
@@ -50,10 +55,12 @@ The publisher continues to read the refreshed disabled records through Open-Box 
 | Subscribe and parse subscriptions | Open-Box |
 | All member health probes for existing groups | Open-Box |
 | Candidate verification of a bounded shortlist | governance (shared rolling budget) |
+| Managed Steward group membership | `/root/scripts/openbox-node-steward-group-sync.py` from Feed evidence; only the managed groups are written |
 | Routing decisions and failover | Open-Box native url-test |
-| Production group rewrite | nobody; governance reports recommendations only |
+| Subscription/profile rewrite | nobody; the group reconciler does not rewrite subscriptions or routing policies |
 
-When the user later approves group handover, the governance process becomes the only writer of specific `steward-*` groups. Open-Box native probe groups for the same business must then be removed or changed to manual, otherwise two probes and two routing controllers compete. The default deployment must not be described as "automatic routing management" until that handover has passed failure tests.
+The host reconciler is limited to the managed Steward static groups. It removes dangling members, keeps canonical names, applies the strict `ALL` verification boundary to `Steward-所有-自动`, and aligns that group's probe target. Open-Box remains the component that runs url-test and chooses the active node.
+
 
 ## Bounded operation
 
