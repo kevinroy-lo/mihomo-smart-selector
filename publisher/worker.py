@@ -317,11 +317,28 @@ def _openbox_subscription_nodes(client,base,subscription):
                 return nodes
             raise ValueError('Open-Box returned no complete renamed nodes')
         except Exception:
-            # Fallback for a source Open-Box cannot preview. This preserves
-            # availability, while the next successful preview restores tags.
+            # If direct URL preview fails, download once and route the payload
+            # back through Open-Box's content preview/share path. Never parse
+            # raw upstream names directly into the managed catalog.
             if source_url:
                 raw=fetch(source_url)
-                return _prefix_openbox_nodes(parse_payload(raw),source_name)
+                source_content=raw.decode('utf-8-sig')
+                preview=_openbox_preview(client,base,'',source_content)
+                nodes=[]
+                items=[item for item in preview['nodes'] if isinstance(item,dict)]
+                def share_content(item):
+                    original=str(item.get('originalTag') or '').strip()
+                    canonical=str(item.get('tag') or item.get('name') or '').strip()
+                    if not original:return []
+                    try:
+                        return _prefix_openbox_nodes(
+                            _openbox_node_share(client,base,'',original,canonical,source_content),source_name)
+                    except (TypeError,ValueError,KeyError):
+                        return []
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    for parsed in pool.map(share_content,items):nodes.extend(parsed)
+                if nodes:return nodes
+                raise ValueError('Open-Box returned no renamed nodes after URL fallback')
             raise
     raise ValueError('Open-Box subscription has no URL or local content')
 

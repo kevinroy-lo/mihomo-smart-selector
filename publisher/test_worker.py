@@ -91,6 +91,18 @@ class Checks(unittest.TestCase):
         preview_call.assert_called_once_with(client,'http://openbox','','proxies:\n- name: wulabing_jp1.spread-dev.com')
         share.assert_called_once_with(client,'http://openbox','','wulabing_jp1.spread-dev.com','日本-01','proxies:\n- name: wulabing_jp1.spread-dev.com')
         self.assertEqual(parsed[0]['name'],'日本-01')
+
+    def test_openbox_url_fallback_still_uses_renamed_preview(self):
+        from unittest.mock import patch
+        client=object();raw=b'proxies:\n- name: raw-upstream-name'
+        preview={'nodes':[{'originalTag':'raw-upstream-name','tag':'香港-01'}]}
+        shared=[dict(P[0],name='香港-01')]
+        with patch.object(worker,'_openbox_preview',side_effect=[ValueError('preview failed'),preview]) as preview_call, \
+             patch.object(worker,'fetch',return_value=raw), \
+             patch.object(worker,'_openbox_node_share',return_value=shared) as share:
+            parsed=worker._openbox_subscription_nodes(client,'http://openbox',{'name':'source','urls':['https://source.example/sub']})
+        self.assertEqual(preview_call.call_count,2)
+        self.assertEqual(parsed[0]['name'],'香港-01')
     def test_service(self):
         nodes=entries(RAW,'a');s={};st=dict(nodes={},sources={'a':s})
         for k in nodes:
