@@ -66,6 +66,18 @@ class Checks(unittest.TestCase):
                 return Response({})
         parsed=worker._openbox_node_share(Client(),'http://openbox','https://source','原始节点','美国-01')
         self.assertEqual(parsed[0]['name'],'美国-01')
+
+    def test_openbox_subscription_uses_urls_field_for_preview(self):
+        from unittest.mock import patch
+        preview={'nodes':[{'originalTag':'raw-node','tag':'美国-01'}]}
+        shared=[dict(P[0],name='美国-01')]
+        subscription={'name':'source','urls':['https://source.example/subscribe']}
+        client=object()
+        with patch.object(worker,'_openbox_preview',return_value=preview), \
+             patch.object(worker,'_openbox_node_share',return_value=shared) as share:
+            parsed=worker._openbox_subscription_nodes(client,'http://openbox',subscription)
+        share.assert_called_once_with(client, 'http://openbox', 'https://source.example/subscribe', 'raw-node', '美国-01')
+        self.assertEqual(parsed[0]['name'],'美国-01')
     def test_service(self):
         nodes=entries(RAW,'a');s={};st=dict(nodes={},sources={'a':s})
         for k in nodes:

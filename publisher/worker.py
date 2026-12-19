@@ -254,7 +254,7 @@ def _openbox_node_share(client,base,source_url,original_tag,canonical_name=''):
         raise ValueError('Open-Box node share returned no proxy')
     # Open-Box preview carries the renamed canonical tag. The share endpoint
     # may omit it, so the preview tag must survive this boundary.
-    canonical=str(result.get('name') or canonical_name or '').strip()
+    canonical=str(canonical_name or result.get('name') or '').strip()
     if canonical:
         for proxy in parsed:
             if isinstance(proxy,dict):
@@ -275,9 +275,21 @@ def _prefix_openbox_nodes(parsed,source_name):
     return out
 
 
+def _subscription_source_url(subscription):
+    urls=subscription.get('urls')
+    if isinstance(urls,str):
+        urls=[urls]
+    if isinstance(urls,(list,tuple)):
+        for item in urls:
+            value=str(item or '').strip()
+            if value:
+                return value
+    return str(subscription.get('url') or '').strip()
+
+
 def _openbox_subscription_nodes(client,base,subscription):
     source_name=str(subscription.get('name') or 'Open-Box source').strip()
-    source_url=str(subscription.get('url') or '').strip()
+    source_url=_subscription_source_url(subscription)
     if source_url:
         try:
             # Open-Box's preview/share path carries the operator's canonical
