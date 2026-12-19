@@ -29,6 +29,19 @@ Environment (only these values are read by the governance package):
 - `GOVERNANCE_DATA_DIR` — persistent state directory on `/vol1/1000/Docker/node-steward/state`
 - `GOVERNANCE_BIND` — loopback listen address for the standalone governance service (optional when embedded)
 - `OPENBOX_ALLOW_CONTROLLER_WRITE` — defaults false. Leave false while Open-Box native groups own routing.
+- `OPENBOX_DISABLED_SOURCE_REFRESH` — host-side scheduler setting; original Open-Box source subscriptions can remain `enabled=false` so their nodes stay out of the kernel while `/root/scripts/openbox-disabled-subscription-refresh.py` calls the official refresh endpoint and keeps their cached content current for Steward.
+
+## Disabled source subscriptions and automatic updates
+
+Open-Box's `enabled` flag controls kernel loading, not whether Steward may read the subscription record. Keep original upstream subscriptions disabled to protect the router from loading the full catalog, but refresh them from the host scheduler:
+
+```text
+*/10 * * * * sleep 35; /root/scripts/openbox-disabled-subscription-refresh.py >> /var/log/openbox-disabled-subscription-refresh.log 2>&1
+```
+
+The scheduler preserves `enabled=false`, fills a conservative six-hour `autoUpdate` schedule for disabled URL sources that have no schedule, refreshes at most four sources per run, records success/error state in `/vol1/1000/Docker/node-steward/state/openbox-subscription-refresh.json`, and backs up the subscription snapshot before schedule changes. Local `content` subscriptions are skipped because they have no remote URL. Upstream HTTP 403/410 responses are recorded as source errors and retried with a ten-minute backoff; they do not disable or delete the source.
+
+The publisher continues to read the refreshed disabled records through Open-Box preview/node-share. Verify both layers after changing the scheduler: the source `updatedAt/nodeCount`, then Feed `state.json/current.json` and the Open-Box canonical-name scan. Do not enable all original subscriptions as a workaround; that reintroduces the full upstream catalog into the Open-Box kernel.
 
 ## Responsibility boundary
 
