@@ -289,6 +289,27 @@ def _subscription_source_url(subscription):
     return str(subscription.get('url') or '').strip()
 
 
+def _openbox_share_items(client,base,items,source_url,source_content,source_name):
+    """Convert preview items through node-share while preserving canonical tags."""
+    nodes=[]
+    def share(item):
+        original=str(item.get('originalTag') or '').strip()
+        canonical=str(item.get('tag') or item.get('name') or '').strip()
+        if not original:
+            return []
+        try:
+            return _prefix_openbox_nodes(
+                _openbox_node_share(client,base,source_url,original,canonical,source_content),
+                source_name,
+            )
+        except (TypeError,ValueError,KeyError):
+            return []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for parsed in pool.map(share,items):
+            nodes.extend(parsed)
+    return nodes
+
+
 def _openbox_subscription_nodes(client,base,subscription):
     source_name=str(subscription.get('name') or 'Open-Box source').strip()
     source_url=_subscription_source_url(subscription)
@@ -298,21 +319,8 @@ def _openbox_subscription_nodes(client,base,subscription):
             # Open-Box's preview/share path carries the operator's canonical
             # renamed tag. It must win over the raw upstream payload.
             preview=_openbox_preview(client,base,source_url,source_content)
-            nodes=[]
             items=[item for item in preview['nodes'] if isinstance(item,dict)]
-            def share(item):
-                original=str(item.get('originalTag') or '').strip()
-                canonical=str(item.get('tag') or item.get('name') or '').strip()
-                if not original:
-                    return []
-                try:
-                    return _prefix_openbox_nodes(
-                        _openbox_node_share(client,base,source_url,original,canonical,source_content),source_name)
-                except (TypeError,ValueError,KeyError):
-                    return []
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                for parsed in pool.map(share,items):
-                    nodes.extend(parsed)
+            nodes=_openbox_share_items(client,base,items,source_url,source_content,source_name)
             if nodes:
                 return nodes
             raise ValueError('Open-Box returned no complete renamed nodes')
@@ -324,20 +332,10 @@ def _openbox_subscription_nodes(client,base,subscription):
                 raw=fetch(source_url)
                 source_content=raw.decode('utf-8-sig')
                 preview=_openbox_preview(client,base,'',source_content)
-                nodes=[]
                 items=[item for item in preview['nodes'] if isinstance(item,dict)]
-                def share_content(item):
-                    original=str(item.get('originalTag') or '').strip()
-                    canonical=str(item.get('tag') or item.get('name') or '').strip()
-                    if not original:return []
-                    try:
-                        return _prefix_openbox_nodes(
-                            _openbox_node_share(client,base,'',original,canonical,source_content),source_name)
-                    except (TypeError,ValueError,KeyError):
-                        return []
-                with ThreadPoolExecutor(max_workers=4) as pool:
-                    for parsed in pool.map(share_content,items):nodes.extend(parsed)
-                if nodes:return nodes
+                nodes=_openbox_share_items(client,base,items,'',source_content,source_name)
+                if nodes:
+                    return nodes
                 raise ValueError('Open-Box returned no renamed nodes after URL fallback')
             raise
     raise ValueError('Open-Box subscription has no URL or local content')

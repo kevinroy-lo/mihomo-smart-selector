@@ -35,3 +35,17 @@ web/node_modules/
 /publisher/__pycache__/
 /publisher/*.pyc
 /steward-static
+
+# Python caches in publisher and local tooling
+__pycache__/
+*.py[cod]
+
+# Agent-generated design scratch material; keep tracked .agents content intact
+/.agents/skills/banner-design/
+/.agents/skills/brand/
+/.agents/skills/design-system/
+/.agents/skills/design/
+/.agents/skills/slides/
+/.agents/skills/ui-styling/
+/.agents/skills/ui-ux-pro-max/
+/design-system/
