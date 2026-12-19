@@ -1,4 +1,4 @@
-import unittest,base64,threading,http.server,urllib.parse as url
+import unittest,base64,threading,http.server,urllib.parse as url,json,worker
 from worker import *
 from pools import *
 NOW=1800000000
@@ -51,6 +51,21 @@ class Checks(unittest.TestCase):
         snap=publish(nodes,state,NOW)
         self.assertEqual(snap['total'],1)
         self.assertEqual(snap['counts']['ALL'],1)
+
+    def test_openbox_preview_tag_wins_when_node_share_omits_name(self):
+        class Response:
+            def __init__(self, payload): self.payload=payload
+            def __enter__(self): return self
+            def __exit__(self,*args): return False
+            def __iter__(self): return iter([])
+            def read(self): return json.dumps(self.payload).encode()
+        class Client:
+            def open(self, request, timeout=None):
+                if request.full_url.endswith('/node-share'):
+                    return Response({'link': json.dumps({'proxies':[dict(P[0],name='raw-upstream-name')]})})
+                return Response({})
+        parsed=worker._openbox_node_share(Client(),'http://openbox','https://source','原始节点','美国-01')
+        self.assertEqual(parsed[0]['name'],'美国-01')
     def test_service(self):
         nodes=entries(RAW,'a');s={};st=dict(nodes={},sources={'a':s})
         for k in nodes:

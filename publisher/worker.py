@@ -241,7 +241,7 @@ def _openbox_preview(client,base,source_url):
     return result
 
 
-def _openbox_node_share(client,base,source_url,original_tag):
+def _openbox_node_share(client,base,source_url,original_tag,canonical_name=''):
     payload=json.dumps({'url':source_url,'originalTag':original_tag}).encode()
     req=u.Request(base+'/api/openbox/subscriptions/node-share',data=payload,headers={'Content-Type':'application/json'},method='POST')
     with client.open(req,timeout=20) as response:
@@ -252,7 +252,9 @@ def _openbox_node_share(client,base,source_url,original_tag):
     parsed=parse_payload(link.encode())
     if not parsed:
         raise ValueError('Open-Box node share returned no proxy')
-    canonical=str(result.get('name') or '').strip()
+    # Open-Box preview carries the renamed canonical tag. The share endpoint
+    # may omit it, so the preview tag must survive this boundary.
+    canonical=str(result.get('name') or canonical_name or '').strip()
     if canonical:
         for proxy in parsed:
             if isinstance(proxy,dict):
@@ -285,11 +287,12 @@ def _openbox_subscription_nodes(client,base,subscription):
             items=[item for item in preview['nodes'] if isinstance(item,dict)]
             def share(item):
                 original=str(item.get('originalTag') or '').strip()
+                canonical=str(item.get('tag') or item.get('name') or '').strip()
                 if not original:
                     return []
                 try:
                     return _prefix_openbox_nodes(
-                        _openbox_node_share(client,base,source_url,original),source_name)
+                        _openbox_node_share(client,base,source_url,original,canonical),source_name)
                 except (TypeError,ValueError,KeyError):
                     return []
             with ThreadPoolExecutor(max_workers=4) as pool:
