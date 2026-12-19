@@ -76,8 +76,21 @@ class Checks(unittest.TestCase):
         with patch.object(worker,'_openbox_preview',return_value=preview), \
              patch.object(worker,'_openbox_node_share',return_value=shared) as share:
             parsed=worker._openbox_subscription_nodes(client,'http://openbox',subscription)
-        share.assert_called_once_with(client, 'http://openbox', 'https://source.example/subscribe', 'raw-node', '美国-01')
+        share.assert_called_once_with(client, 'http://openbox', 'https://source.example/subscribe', 'raw-node', '美国-01', '')
         self.assertEqual(parsed[0]['name'],'美国-01')
+
+    def test_openbox_local_content_uses_preview_and_share_names(self):
+        from unittest.mock import patch
+        preview={'nodes':[{'originalTag':'wulabing_jp1.spread-dev.com','tag':'日本-01'}]}
+        shared=[dict(P[0],name='日本-01')]
+        content='proxies:\n- name: wulabing_jp1.spread-dev.com'
+        client=object()
+        with patch.object(worker,'_openbox_preview',return_value=preview) as preview_call, \
+             patch.object(worker,'_openbox_node_share',return_value=shared) as share:
+            parsed=worker._openbox_subscription_nodes(client,'http://openbox',{'name':'karing（本地节点）','content':content})
+        preview_call.assert_called_once_with(client,'http://openbox','','proxies:\n- name: wulabing_jp1.spread-dev.com')
+        share.assert_called_once_with(client,'http://openbox','','wulabing_jp1.spread-dev.com','日本-01','proxies:\n- name: wulabing_jp1.spread-dev.com')
+        self.assertEqual(parsed[0]['name'],'日本-01')
     def test_service(self):
         nodes=entries(RAW,'a');s={};st=dict(nodes={},sources={'a':s})
         for k in nodes:

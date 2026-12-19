@@ -225,8 +225,9 @@ def fetch(addr):
             return r.read(4194305)
     finally:conn.close()
 
-def _openbox_preview(client,base,source_url):
-    req=u.Request(base+'/api/openbox/subscriptions/preview',data=json.dumps({'url':source_url}).encode(),headers={'Content-Type':'application/json','Accept':'application/x-ndjson'},method='POST')
+def _openbox_preview(client,base,source_url='',source_content=''):
+    payload={'content':source_content} if source_content else {'url':source_url}
+    req=u.Request(base+'/api/openbox/subscriptions/preview',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json','Accept':'application/x-ndjson'},method='POST')
     result=None
     with client.open(req,timeout=60) as response:
         for line in response:
@@ -241,8 +242,9 @@ def _openbox_preview(client,base,source_url):
     return result
 
 
-def _openbox_node_share(client,base,source_url,original_tag,canonical_name=''):
-    payload=json.dumps({'url':source_url,'originalTag':original_tag}).encode()
+def _openbox_node_share(client,base,source_url,original_tag,canonical_name='',source_content=''):
+    payload={'content':source_content,'originalTag':original_tag} if source_content else {'url':source_url,'originalTag':original_tag}
+    payload=json.dumps(payload).encode()
     req=u.Request(base+'/api/openbox/subscriptions/node-share',data=payload,headers={'Content-Type':'application/json'},method='POST')
     with client.open(req,timeout=20) as response:
         result=json.load(response)
@@ -290,11 +292,12 @@ def _subscription_source_url(subscription):
 def _openbox_subscription_nodes(client,base,subscription):
     source_name=str(subscription.get('name') or 'Open-Box source').strip()
     source_url=_subscription_source_url(subscription)
-    if source_url:
+    source_content=str(subscription.get('content') or '').strip()
+    if source_url or source_content:
         try:
             # Open-Box's preview/share path carries the operator's canonical
             # renamed tag. It must win over the raw upstream payload.
-            preview=_openbox_preview(client,base,source_url)
+            preview=_openbox_preview(client,base,source_url,source_content)
             nodes=[]
             items=[item for item in preview['nodes'] if isinstance(item,dict)]
             def share(item):
@@ -304,7 +307,7 @@ def _openbox_subscription_nodes(client,base,subscription):
                     return []
                 try:
                     return _prefix_openbox_nodes(
-                        _openbox_node_share(client,base,source_url,original,canonical),source_name)
+                        _openbox_node_share(client,base,source_url,original,canonical,source_content),source_name)
                 except (TypeError,ValueError,KeyError):
                     return []
             with ThreadPoolExecutor(max_workers=4) as pool:
@@ -316,12 +319,11 @@ def _openbox_subscription_nodes(client,base,subscription):
         except Exception:
             # Fallback for a source Open-Box cannot preview. This preserves
             # availability, while the next successful preview restores tags.
-            raw=fetch(source_url)
-            return _prefix_openbox_nodes(parse_payload(raw),source_name)
-    content=subscription.get('content')
-    if not isinstance(content,str) or not content.strip():
-        raise ValueError('Open-Box subscription has no URL or local content')
-    return _prefix_openbox_nodes(parse_payload(content.encode()),source_name)
+            if source_url:
+                raw=fetch(source_url)
+                return _prefix_openbox_nodes(parse_payload(raw),source_name)
+            raise
+    raise ValueError('Open-Box subscription has no URL or local content')
 
 
 def openbox_catalog(spec, now):
