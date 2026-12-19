@@ -38,8 +38,8 @@ class Checks(unittest.TestCase):
         self.assertTrue(all('HK' in row['verified_policies'] for row in selection))
         for key in nodes:
             state['nodes'][key]={}
-        snap,selection=publish_with_policies_details(nodes,state,NOW,required=['HK'],policies=policies)
-        self.assertTrue(all('HK' in row['candidate_policies'] and 'HK' not in row['verified_policies'] for row in selection))
+        with self.assertRaises(ValueError):
+            publish_with_policies_details(nodes,state,NOW,required=['HK'],policies=policies)
 
     def test_success_rate_and_proxy_name_independent_dedupe(self):
         a=entries(json.dumps({'proxies':[dict(P[0],name='香港-01')]}),'a')
@@ -51,6 +51,11 @@ class Checks(unittest.TestCase):
         snap=publish(nodes,state,NOW)
         self.assertEqual(snap['total'],1)
         self.assertEqual(snap['counts']['ALL'],1)
+
+    def test_region_hint_overrides_name_detection(self):
+        raw=json.dumps({'proxies':[dict(P[0],name='hysteria2-2170929255')]}).encode()
+        nodes=entries(raw,'au1rxx-hk','HK')
+        self.assertEqual({row[2] for row in nodes.values()},{'HK'})
 
     def test_openbox_preview_tag_wins_when_node_share_omits_name(self):
         class Response:
@@ -150,10 +155,10 @@ class Checks(unittest.TestCase):
     def test_default_policies_are_materialized(self):
         with tempfile.TemporaryDirectory() as d:
             rows=load_policies(Path(d))
-            self.assertEqual([row['id'] for row in rows],['ALL','AI','YOUTUBE','SPOTIFY','US','HK','JP','SG'])
+            self.assertEqual([row['id'] for row in rows],['ALL','AI','YOUTUBE','SPOTIFY','US','HK','JP','SG','TW'])
             self.assertEqual(rows[2]['keep'],10)
             self.assertEqual(rows[2]['per_source'],10)
-            self.assertTrue(all(row['keep']==10 and row['per_source']==10 for row in rows[4:]))
+            self.assertTrue(all(row['keep']==15 and row['per_source']==15 for row in rows[4:]))
             saved=json.loads((Path(d)/'managed'/'policies.json').read_text())
             self.assertEqual(saved['policies'],rows)
     def test_invalid_policies_preserve_last_publication(self):

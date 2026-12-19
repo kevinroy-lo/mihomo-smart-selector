@@ -1,4 +1,5 @@
 import os, time, json, secrets, tempfile, subprocess, fcntl, urllib.request as u, urllib.parse as url, yaml
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from pools import SERVICES, normalize, ident, publish, publish_with_policies_details, current_base, due, record, rank, valid, health_summary
@@ -6,15 +7,21 @@ import re, http.cookiejar
 from formats import parse_payload, singbox_outbound
 TARGETS={'base':('https://www.gstatic.com/generate_204',204),'youtube':('https://www.youtube.com/generate_204',204),'spotify':('https://open.spotify.com/',200),'chatgpt':('https://chatgpt.com/',200),'gemini':('https://gemini.google.com/',200),'claude':('https://claude.ai/robots.txt',200)}
 DEFAULT_POLICIES=[
-    dict(id='ALL',name='全局高可用',region='',services=[],keep=24,per_source=6,batch_size=12,enabled=True),
+    dict(id='ALL',name='全局高可用',region='',services=[],keep=75,per_source=75,batch_size=12,enabled=True),
     dict(id='AI',name='AI 通用',region='',services=['chatgpt','gemini','claude'],keep=6,per_source=6,batch_size=12,enabled=True),
     dict(id='YOUTUBE',name='YouTube',region='',services=['youtube'],keep=10,per_source=10,batch_size=12,enabled=True),
     dict(id='SPOTIFY',name='Spotify',region='',services=['spotify'],keep=6,per_source=6,batch_size=12,enabled=True),
-    dict(id='US',name='美国',region='US',services=[],keep=10,per_source=10,batch_size=12,enabled=True),
-    dict(id='HK',name='香港',region='HK',services=[],keep=10,per_source=10,batch_size=12,enabled=True),
-    dict(id='JP',name='日本',region='JP',services=[],keep=10,per_source=10,batch_size=12,enabled=True),
-    dict(id='SG',name='新加坡',region='SG',services=[],keep=10,per_source=10,batch_size=12,enabled=True),
+    dict(id='US',name='美国',region='US',services=[],keep=15,per_source=15,batch_size=12,enabled=True),
+    dict(id='HK',name='香港',region='HK',services=[],keep=15,per_source=15,batch_size=12,enabled=True),
+    dict(id='JP',name='日本',region='JP',services=[],keep=15,per_source=15,batch_size=12,enabled=True),
+    dict(id='SG',name='新加坡',region='SG',services=[],keep=15,per_source=15,batch_size=12,enabled=True),
+    dict(id='TW',name='台湾',region='TW',services=[],keep=15,per_source=15,batch_size=12,enabled=True),
 ]
+OPENBOX_PUBLIC_SOURCE_NAMES = frozenset({
+    'github-pawdroid', 'github-freenodes', 'github-xyfqzy',
+    'sunmiao-free-proxy-airport', 'zhuhaiuk-free-nodes',
+    'passionsu-free-nodes', 'haiwanai-free-nodes',
+})
 class NoRedirect(u.HTTPRedirectHandler):
     def redirect_request(self,*args):return None
 op=u.build_opener(u.ProxyHandler({}),NoRedirect())
@@ -31,7 +38,9 @@ def write_publication_artifacts(folder, snapshot, selection, state, cfg, nodes):
     for row in selection or []:
         item=dict(row)
         node=nodes.get(row.get('key'),(None,{},''))
-        item['name']=str(node[1].get('name','节点'))[:160]
+        source_meta=state['sources'].get(node[0], {})
+        item['source_class']=str(source_meta.get('class') or ('自有' if 'openbox' in str(source_meta.get('label','')).lower() else '公益'))
+        item['name']=str(row.get('output_name') or node[1].get('name','节点'))[:160]
         item['region']=str(node[2] or '')
         item.pop('key',None)
         item.pop('fingerprint',None)
@@ -102,7 +111,7 @@ def load_policies(folder):
             'batch_size':item.get('batch_size'),
         }
         if any(type(value) is not int or value<1 or value>maximum
-               for (value,maximum) in ((values['keep'],128),(values['per_source'],32),(values['batch_size'],100))):
+               for (value,maximum) in ((values['keep'],128),(values['per_source'],128),(values['batch_size'],100))):
             return None
         services=item.get('services',[])
         if not isinstance(services,list):
@@ -167,16 +176,17 @@ def pool_view(nodes,state,now,selection,cfg):
         sid,proxy,region=nodes[key]
         source=state['sources'].get(sid,{})
         evidence=state['nodes'].get(key,{})
+        source_class = str(source.get('class') or ('自有' if 'openbox' in str(source.get('label','')).lower() else '公益'))
         candidate_policy = any(
-            policy in {'US', 'HK', 'JP', 'SG', 'YOUTUBE'}
+            policy in {'US', 'HK', 'JP', 'SG', 'TW', 'YOUTUBE'}
             for policy in selected.get('policies', [])
         )
         if source.get('level',0)>0 or (not current_base(source,evidence,now) and not candidate_policy): continue
         samples=[value for value in evidence.get('samples',[]) if isinstance(value,(int,float)) and value>0]
         success=sum(1 for value in evidence.get('samples',[]) if value>0)
         base_health=health_summary(evidence,'base')
-        rows.append(dict(id=key[:16],name=str(proxy.get('name','节点'))[:160],
-                         source=source_names.get(sid,sid[:12]),region=region or '未识别',
+        rows.append(dict(id=key[:16],name=str(selected.get('output_name') or proxy.get('name','节点'))[:160],
+                         source=source_names.get(sid,sid[:12]),source_class=source_class,region=region or '未识别',
                          protocol=str(proxy.get('type','')),
                          score=round(float(rank(evidence)),1) if samples else None,
                          delay_ms=base_health['last_ms'],
@@ -190,7 +200,7 @@ def pool_view(nodes,state,now,selection,cfg):
     rows.sort(key=lambda row:(row['score'] is None,row['score'] or 0,row['name']))
     return dict(at=now,total=len(rows),nodes=rows)
 
-def entries(raw,sid):
+def entries(raw,sid,region_hint=''):
     if len(raw)>4194304:raise ValueError('large source')
     if any(isinstance(t,(yaml.tokens.AliasToken,yaml.tokens.AnchorToken)) for t in yaml.scan(raw)):raise ValueError('yaml references')
     data=parse_payload(raw);out={}
@@ -199,7 +209,7 @@ def entries(raw,sid):
         try:
             p=dict(item);name=str(p.pop('name','')) or 'Node'
             normalize(dict(p,name='Lab'))
-            region=next((k for k,pat in [('HK','香港|🇭🇰|Hong Kong|\\bHK\\b'),('JP','日本|🇯🇵|Japan|\\bJP\\b'),('US','美国|美國|🇺🇸|United States|\\bUS\\b'),('SG','新加坡|🇸🇬|Singapore|\\bSG\\b')] if re.search(pat,name,re.I)),'')
+            region=region_hint.upper() if str(region_hint or '').upper() in ('HK','JP','US','SG','TW') else next((k for k,pat in [('HK',r'香港|🇭🇰|Hong\s*Kong|(?<![A-Z])HK(?![A-Z])'),('JP',r'日本|🇯🇵|Japan|(?<![A-Z])JP(?![A-Z])'),('US',r'美国|美國|🇺🇸|United\s+States|(?<![A-Z])US(?![A-Z])'),('SG',r'新加坡|🇸🇬|Singapore|(?<![A-Z])SG(?![A-Z])'),('TW',r'台湾|台灣|臺灣|🇹🇼|Taiwan|Taipei|(?<![A-Z])TW(?![A-Z])')] if re.search(pat,name,re.I)),'')
             p['name']=name
             out[ident([sid,p])]=(sid,p,region)
         except (TypeError,ValueError,AttributeError,KeyError):continue
@@ -207,9 +217,26 @@ def entries(raw,sid):
     return out
 
 def fetch(addr):
+    if str(addr).startswith('file://'):
+        path=url.urlsplit(addr).path
+        if not path or not os.path.isfile(path):
+            raise ValueError('local source missing')
+        return Path(path).read_bytes()
     a=url.urlsplit(addr)
-    if a.scheme!='https' or not a.hostname or a.username or a.fragment:raise ValueError('trusted HTTPS URL required')
     import ipaddress, socket, http.client, ssl
+    trusted_http = (
+        a.scheme == 'http' and a.hostname in ('192.168.1.50','192.168.3.1')
+        and a.port == 8199 and not a.username and not a.fragment
+    )
+    if trusted_http:
+        conn=http.client.HTTPConnection(a.hostname,a.port,timeout=10)
+        try:
+            conn.request('GET',url.urlunsplit(('','',a.path or '/',a.query,'')),headers={'User-Agent':'clash.meta'})
+            with conn.getresponse() as r:
+                if r.status!=200:raise ValueError('bad response')
+                return r.read(4194305)
+        finally:conn.close()
+    if a.scheme!='https' or not a.hostname or a.username or a.fragment:raise ValueError('trusted HTTPS URL required')
     if a.port not in (443,None) or a.username is not None or a.path.startswith('/sub/v1/'):
         raise ValueError('invalid source')
     # Pin the checked address for the TCP connection; retain TLS host validation.
@@ -353,7 +380,9 @@ def openbox_catalog(spec, now):
         subscriptions=json.load(response).get('subscriptions',[])
     subscriptions=[
         item for item in subscriptions
-        if isinstance(item,dict) and item.get('name')!='NodeSteward高可用'
+        if isinstance(item,dict)
+        and str(item.get('name') or '').strip().lower() not in OPENBOX_PUBLIC_SOURCE_NAMES
+        and item.get('name') not in ('NodeSteward高可用','SubsCheckPro精选')
     ]
     # Open-Box's enabled flag controls whether its kernel loads the
     # subscription. Steward intentionally reads disabled records too, so
@@ -379,6 +408,8 @@ def catalog(cfg,state,now,get=fetch):
     for spec in cfg['sources']:
         if spec.get('enabled',True) is not True:continue
         sid=ident(spec['url']);active.add(sid);s=sources.setdefault(sid,{})
+        s['class']=str(spec.get('source_class') or ('自有' if spec.get('kind') == 'openbox' else '公益'))
+        s['label']=str(spec.get('name') or s['class'])
         if spec.get('kind')=='openbox' or str(spec.get('id','')).lower().startswith('openbox') or str(spec.get('name','')).lower().startswith('open-box'):
             if now>=s.get('next',0):
                 try:
@@ -393,7 +424,7 @@ def catalog(cfg,state,now,get=fetch):
                         if s['small_catalog_count']<3:
                             raise ValueError('Open-Box refresh returned an unexpectedly small catalog')
                     s.pop('small_catalog_count',None);s.pop('small_catalog_digest',None)
-                    s.update(cache=parsed,at=now,next=now+60,errors=0)
+                    s.update(cache=parsed,at=now,next=now+3600,errors=0)
                 except Exception as exc:
                     s['errors']=s.get('errors',0)+1
                     s['next']=now+min(3600,60*2**min(5,s['errors']-1))
@@ -401,7 +432,7 @@ def catalog(cfg,state,now,get=fetch):
         elif now>=s.get('next',0) or spec.get('refresh',0)!=s.get('refresh',0):
             s['refresh']=spec.get('refresh',0)
             try:
-                parsed=entries(get(spec['url']),sid)
+                parsed=entries(get(spec['url']),sid, spec.get('region_hint',''))
                 s.update(cache=parsed,at=now,next=now+3600,errors=0)
             except Exception:
                 s['errors']=s.get('errors',0)+1;s['next']=now+min(3600,300*2**min(4,s['errors']-1))
@@ -424,15 +455,42 @@ def schedule(nodes,state,now,budget=12,limit=30):
     refresh,discover,tests={},{},{}
     out=[]
     ready=[]
+    regional_ready={region:[] for region in ('US','HK','JP','SG','TW')}
+    regional_successes=Counter()
     for k,(sid,p,region) in nodes.items():
         s=state['sources'][sid];e=state['nodes'].setdefault(k,{})
         if s.get('until',0)>now:continue
-        if current_base(s,e,now):ready.append((rank(e),k))
-    ready.sort();short={k for _,k in ready[:limit]};need=len(short)<limit
+        if current_base(s,e,now):
+            row=(rank(e),k)
+            ready.append(row)
+            region=str(region or '').upper()
+            if region in regional_ready:
+                regional_ready[region].append(row)
+                regional_successes[region]+=1
+    ready.sort();
+    for rows in regional_ready.values(): rows.sort()
+    # Reserve discovery slots for every requested region. Without this
+    # stratification, the first 90 healthy nodes can all be US/unknown and
+    # permanently starve HK/JP/SG/TW publication quotas.
+    short=[];short_keys=set()
+    for region in ('US','HK','JP','SG','TW'):
+        for row in regional_ready[region][:15]:
+            if row[1] not in short_keys:
+                short.append(row);short_keys.add(row[1])
+    for row in ready:
+        if len(short)>=limit:break
+        if row[1] not in short_keys:
+            short.append(row);short_keys.add(row[1])
+    short_keys={k for _,k in short}
+    catalog_regions={str(region or '').upper() for _sid,_proxy,region in nodes.values()}
+    regional_contract=set(regional_ready).issubset(catalog_regions)
+    need_regions=regional_contract and any(len(regional_ready[region])<15 for region in regional_ready)
+    need=len(short)<limit or need_regions
+    regional_scheduled=Counter()
     for k,(sid,p,region) in nodes.items():
         s=state['sources'][sid];e=state['nodes'][k]
         if s.get('until',0)>now:continue
-        if k in short:
+        if k in short_keys:
             if due(e,'base',now):refresh.setdefault(sid,[]).append((e.get('base',{}).get('at',0),k,'base'))
             if not s.get('level'):
                 for svc in SERVICES:
@@ -450,19 +508,78 @@ def schedule(nodes,state,now,budget=12,limit=30):
                 # ordering value so the complete AI set is serviced first.
                 q.sort(key=lambda row:(row[0],priority.get(row[2],0),row[1]))
         else:
-            for q in group.values():q.sort(reverse=True)
+            for q in group.values():
+                if group is discover:
+                    buckets={region:[] for region in ('US','HK','JP','SG','TW')}
+                    unknown=[]
+                    for row in q:
+                        region=str(nodes[row[1]][2] or '').upper()
+                        (buckets[region] if region in buckets else unknown).append(row)
+                    for rows in buckets.values(): rows.sort(key=lambda row:(row[0],row[1]))
+                    unknown.sort(key=lambda row:(row[0],row[1]))
+                    ordered=[]
+                    while any(buckets.values()):
+                        for region in ('US','HK','JP','SG','TW'):
+                            if buckets[region]: ordered.append(buckets[region].pop(0))
+                    ordered.extend(unknown)
+                    order_index={row[1]:i for i,row in enumerate(ordered)}
+                    q.sort(key=lambda row:order_index.get(row[1],len(order_index)),reverse=True)
+                else:
+                    q.sort(reverse=True)
     order=sorted(set(refresh)|set(discover)|set(tests))
     ix=state.get('turn',0)%max(1,len(order));order=order[ix:]+order[:ix];state['turn']=ix+1
     while len(out)<budget:
         n=len(out)
+        if need_regions:
+            deficient={region for region in regional_ready if regional_successes[region]<15}
+            pending=[]
+            for queue_name,group in (('discover',discover),('refresh',refresh)):
+                for sid,q in group.items():
+                    for row in q:
+                        node_region=str(nodes[row[1]][2] or '').upper()
+                        if node_region in deficient:
+                            pending.append((regional_successes[node_region]+regional_scheduled[node_region],
+                                            0 if queue_name=='discover' else 1,row[0],row[1],sid,queue_name,row,node_region))
+            if pending:
+                _load,_kind,_at,_key,sid,queue_name,row,node_region=min(pending)
+                group=discover if queue_name=='discover' else refresh
+                group[sid].remove(row)
+                source=state['sources'][sid]
+                source['service_next']=True
+                source['base_turn']=(source.get('base_turn',0)+1)%5
+                regional_scheduled[node_region]+=1
+                out.append(row[-2:])
+                continue
+        if need_regions:
+            # No deficient-region task is due in this round. Waiting preserves
+            # the retry backoff instead of spending the budget on US/unknown
+            # nodes that cannot satisfy the regional publication contract.
+            break
         for sid in order:
             s=state['sources'][sid]
             turn=s.get('base_turn',0)
             base=(discover,refresh) if turn==4 else (refresh,discover)
-            choices=(tests,*base) if s.get('service_next') else (*base,tests)
+            if need_regions and discover.get(sid):
+                # While any required region is below quota, spend this source's
+                # slot on another base probe instead of optional service tests.
+                choices=(discover,)
+            else:
+                choices=(tests,*base) if s.get('service_next') else (*base,tests)
             group=next((g for g in choices if g.get(sid)),None)
             if group is None:continue
-            out.append(group[sid].pop()[-2:])
+            if group is tests:
+                job=group[sid].pop()
+            else:
+                q=group[sid]
+                index=min(range(len(q)),key=lambda i:(
+                    (regional_successes.get(str(nodes[q[i][1]][2] or '').upper(),0)
+                     + regional_scheduled.get(str(nodes[q[i][1]][2] or '').upper(),0))
+                    if str(nodes[q[i][1]][2] or '').upper() in regional_ready else 1_000_000,
+                    q[i][0],q[i][1]))
+                job=q.pop(index)
+                node_region=str(nodes[job[1]][2] or '').upper()
+                if node_region in regional_ready: regional_scheduled[node_region]+=1
+            out.append(job[-2:])
             s['service_next']=group is not tests
             if group is not tests:s['base_turn']=(turn+1)%5
             if s.get('level'):
@@ -600,7 +717,7 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
     if policies is None:return None
     nodes=catalog(cfg,state,now,get)
     used=refresh_batch(folder,nodes,state,now,policies,engine,workers,budget)
-    jobs=schedule(nodes,state,now,budget=max(0,budget-used),limit=30)
+    jobs=schedule(nodes,state,now,budget=max(0,budget-used),limit=90)
     if jobs: apply_jobs(nodes,state,now,jobs,engine,workers)
     atomic(file,state)
     if cfg.get('_revision'):
@@ -616,7 +733,25 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
     try:
         selection=None
         if policies:
-            snap,selection=publish_with_policies_details(nodes,state,now,required=['ALL'],policies=policies)
+            required_policies = [str(item).upper() for item in cfg.get('required', ['ALL']) if item]
+            snap,selection=publish_with_policies_details(
+                nodes,state,now,
+                required=required_policies,
+                policies=policies,
+            )
+            # Keep the previous feed live until the explicitly requested
+            # regional contract is complete. Legacy policy fixtures and
+            # non-regional deployments may require only ALL.
+            regional_contract={"US","HK","JP","SG","TW"}.issubset(set(required_policies))
+            minimums={str(item.get('id')):15 for item in policies
+                      if regional_contract and item.get('id') in ('US','HK','JP','SG','TW') and item.get('enabled',True)}
+            if regional_contract and (
+                set(minimums) != {'US','HK','JP','SG','TW'} or any(
+                    int(str(snap.get('counts',{}).get(label,0))) < limit
+                    for label,limit in minimums.items()
+                ) or int(str(snap.get('counts',{}).get('ALL',0))) < 75
+            ):
+                return None
         else:
             snap=publish(nodes,state,now,required=cfg.get('required',['ALL']))
     except ValueError:

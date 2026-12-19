@@ -4,6 +4,7 @@ from subgate_codec import outbound_to_uri
 
 AI=('chatgpt','gemini','claude')
 SERVICES=('youtube','spotify')+AI
+REGION_NAMES={'US':'美国','HK':'香港','JP':'日本','SG':'新加坡','TW':'台湾'}
 
 def ident(obj):
     return hashlib.sha256(json.dumps(obj,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -264,30 +265,18 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         source = state['sources'][sid]
         if source.get('level'):
             continue
-        candidate_region = any(
-            (
-                item.get('id') in ('US', 'HK', 'JP', 'SG')
-                and item.get('region') == str(region or '').upper()
-            )
-            or item.get('id') == 'YOUTUBE'
-            for item in policy_specs
-        )
-        if not current_base(source, e, now) and not candidate_region:
+        if policy_specs and str(region or '').upper() not in ('US', 'HK', 'JP', 'SG', 'TW'):
+            continue
+        # Publish only nodes with fresh successful base evidence. Regional
+        # groups are high-availability pools, not candidate queues.
+        if not current_base(source, e, now):
             continue
         labels = ['ALL'] + ([region] if region else []) + [k.upper() for k in SERVICES if valid(e, k, now)]
         if all(valid(e, k, now) for k in AI):
             labels.append('AI')
         rec = records.setdefault(proxy_ident(p), {'rows': [], 'tags': set(), 'policy_tags': set()})
         policy_tags = {item['id'] for item in policy_specs if policy_matches(item, region, e, now, source)}
-        candidate_tags = {
-            item['id'] for item in policy_specs
-            if (
-                item['id'] in ('US','HK','JP','SG')
-                and item['region'] == str(region or '').upper()
-            ) or item['id'] == 'YOUTUBE'
-            if item['keep'] > 0
-        }
-        all_policy_tags = policy_tags | candidate_tags
+        all_policy_tags = policy_tags
         rec['rows'].append((_rank_for(e), sid, key, e, frozenset(labels), frozenset(all_policy_tags)))
         rec['tags'].update(labels)
         rec['policy_tags'].update(all_policy_tags)
@@ -338,6 +327,7 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
     clash = []
     sr = []
     names = set()
+    sequence = Counter()
     selection = []
     for fp, rec in sorted(records.items()):
         tags = [label for label in (limits if policy_specs else rec['tags']) if fp in picked.get(label, [])]
@@ -360,8 +350,8 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
             spec=next((item for item in policy_specs if item['id']==tag),None)
             if spec and policy_matches(spec,nodes[key][2],selected_evidence,now,selected_source):
                 verified.append(tag)
-            elif tag in ('US','HK','JP','SG','YOUTUBE'):
-                candidate.append(tag)
+            # Candidate nodes are intentionally omitted from the published
+            # high-availability feed; shortages remain visible in policy counts.
         base_health=health_summary(selected_evidence,'base')
         selection.append(dict(
             fingerprint=fp,key=key,policies=sorted(tags),verified_policies=sorted(verified),
@@ -370,7 +360,19 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
             base=base_health,
         ))
         output = dict(proxy)
-        output['name'] = _output_name(output, names, fp)
+        source = state['sources'].get(nodes[key][0], {})
+        source_class = str(source.get('class') or ('自有' if 'openbox' in str(source.get('label','')).lower() else '公益'))
+        if source_class not in ('公益', '自有'):
+            source_class = '自有' if source_class.lower() in ('openbox', 'open-box', 'custom') else '公益'
+        region_name = REGION_NAMES.get(str(nodes[key][2] or '').upper(), '其他')
+        counter_key = (source_class, region_name)
+        sequence[counter_key] += 1
+        output['name'] = f'{source_class}-{region_name}-{sequence[counter_key]:02d}'
+        while output['name'] in names:
+            sequence[counter_key] += 1
+            output['name'] = f'{source_class}-{region_name}-{sequence[counter_key]:02d}'
+        names.add(output['name'])
+        selection[-1]['output_name'] = output['name']
         sr.append(normalize(output))
         clash.append('  - ' + json.dumps(output, ensure_ascii=False))
     body = 'proxies:\n' + '\n'.join(clash) + '\n'
