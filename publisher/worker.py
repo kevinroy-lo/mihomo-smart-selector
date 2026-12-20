@@ -462,11 +462,14 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False):
     ready=[]
     regional_ready={region:[] for region in ('US','HK','JP','SG','TW')}
     regional_successes=Counter()
+    source_ready=Counter()
+    source_ready_target=2
     for k,(sid,p,region) in nodes.items():
         s=state['sources'][sid];e=state['nodes'].setdefault(k,{})
         if s.get('until',0)>now:continue
         if current_base(s,e,now):
             row=(rank(e),k)
+            source_ready[sid]+=1
             ready.append(row)
             region=str(region or '').upper()
             if region in regional_ready:
@@ -492,6 +495,16 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False):
     need_regions=regional_contract and any(len(regional_ready[region])<15 for region in regional_ready)
     need=len(short)<limit or need_regions
     regional_scheduled=Counter()
+    source_discovery_scheduled=Counter()
+    discovery_limited={}
+    for sid,source in state.get('sources',{}).items():
+        # Open-Box sources do not carry the public-source refresh counter; use
+        # their explicit class/label as the deployed marker instead.
+        discovery_limited[sid]=bool(
+            source.get('refresh')
+            or str(source.get('class') or '') == '自有'
+            or 'Open-Box' in str(source.get('label') or '')
+        )
     for k,(sid,p,region) in nodes.items():
         s=state['sources'][sid];e=state['nodes'][k]
         if s.get('until',0)>now:continue
@@ -500,7 +513,7 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False):
             if not s.get('level'):
                 for svc in SERVICES:
                     if due(e,svc,now):tests.setdefault(sid,[]).append((e.get(svc,{}).get('at',0),k,svc))
-        elif due(e,'base',now) and (need or not e.get('base')):
+        elif due(e,'base',now) and (need or not e.get('base')) and (not discovery_limited[sid] or source_ready[sid] < source_ready_target):
             discover.setdefault(sid,[]).append((e.get('base',{}).get('at',0),k,'base'))
     for group in (refresh,discover,tests):
         if group is tests:
@@ -582,6 +595,10 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False):
                 choices=(discover,)
             else:
                 choices=(tests,*base) if s.get('service_next') else (*base,tests)
+            if discovery_limited[sid] and discover.get(sid):
+                remaining=source_ready_target-source_ready[sid]-source_discovery_scheduled[sid]
+                if remaining<=0:
+                    choices=tuple(group for group in choices if group is not discover)
             group=next((g for g in choices if g.get(sid)),None)
             if group is None:continue
             if group is tests:
@@ -617,6 +634,8 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False):
                         if str(nodes[q[i][1]][2] or '').upper() in regional_ready else 1_000_000,
                         q[i][0],q[i][1]))
                 job=q.pop(index)
+                if group is discover:
+                    source_discovery_scheduled[sid]+=1
                 node_region=str(nodes[job[1]][2] or '').upper()
                 if node_region in regional_ready: regional_scheduled[node_region]+=1
             out.append(job[-2:])
