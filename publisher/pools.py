@@ -118,7 +118,7 @@ def record(source,e,service,ms,now):
                 # must not deepen the breaker before another candidate gets a
                 # chance. Keep the current level and back off one interval.
                 source['recovered']=0
-                source['until']=now+(900*2**(source['level']-1))
+                source['until']=now+60
             else:
                 source['generation']+=1
                 source['level']=min(5,source['level']+1)
