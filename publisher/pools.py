@@ -1,10 +1,15 @@
-import base64, hashlib, json, re, statistics, time, uuid, ipaddress
+import base64, hashlib, json, re, statistics, time, uuid, ipaddress, os
 from collections import Counter
 from subgate_codec import outbound_to_uri
 
 AI=('chatgpt','gemini','claude')
 SERVICES=('youtube','spotify')+AI
 REGION_NAMES={'US':'美国','HK':'香港','JP':'日本','SG':'新加坡','TW':'台湾'}
+# Consecutive-failure window for the source circuit breaker. Discovery probes
+# many dead candidates, so a 30-probe all-fail streak is not evidence of a
+# source outage; 60 keeps a real outage (every node dead) detectable within a
+# few minutes without tripping on an unlucky run of dead candidates.
+BREAKER_WINDOW=max(30,int(os.getenv('STEWARD_BREAKER_WINDOW','60')))
 
 def ident(obj):
     return hashlib.sha256(json.dumps(obj,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -107,7 +112,7 @@ def record(source,e,service,ms,now):
     row.update(at=now,ms=ms,fail=0 if ms>0 else row.get('fail',0)+1)
     if service!='base':return
     e['samples']=(e.get('samples',[])+[ms])[-12:]
-    window=source['window']=(source.get('window',[])+[int(ms>0)])[-30:]
+    window=source['window']=(source.get('window',[])+[int(ms>0)])[-BREAKER_WINDOW:]
     if source.get('level',0):
         source['recovered']=source.get('recovered',0)+1 if ms>0 else 0
         if source['recovered']>=2:
@@ -125,7 +130,7 @@ def record(source,e,service,ms,now):
                 source['until']=now+(900*2**(source['level']-1))
         else:
             source['until']=now
-    elif len(window)>=30 and sum(window[-30:])==0:
+    elif len(window)>=BREAKER_WINDOW and sum(window)==0:
         source['generation']+=1
         source.update(level=1,until=now+900,recovered=0)
 

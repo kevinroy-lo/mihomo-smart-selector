@@ -463,7 +463,10 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False):
     regional_ready={region:[] for region in ('US','HK','JP','SG','TW')}
     regional_successes=Counter()
     source_ready=Counter()
-    source_ready_target=2
+    # Discovery keeps probing candidates until each source has this many fresh
+    # healthy nodes. A target of 2 left the published pool stuck at ~3 nodes;
+    # 15 matches the regional keep quota and still bounds probe churn.
+    source_ready_target=max(1,int(os.getenv('STEWARD_READY_TARGET','15')))
     for k,(sid,p,region) in nodes.items():
         s=state['sources'][sid];e=state['nodes'].setdefault(k,{})
         if s.get('until',0)>now:continue

@@ -119,7 +119,7 @@ class Checks(unittest.TestCase):
         nodes=entries(RAW,'a');s={};st=dict(nodes={},sources={'a':s});e={}
         for i in range(10):record(s,e,'base',None,NOW)
         self.assertFalse(s)
-        for i in range(30):record(s,e,'base',0,NOW)
+        for i in range(60):record(s,e,'base',0,NOW)
         self.assertFalse(schedule(nodes,st,NOW+899));self.assertEqual(len(schedule(nodes,st,NOW+900)),1)
         record(s,e,'base',0,NOW+900);self.assertEqual(s['until'],NOW+2700)
         for t in [NOW+2700,NOW+3300]:record(s,e,'base',100,t)

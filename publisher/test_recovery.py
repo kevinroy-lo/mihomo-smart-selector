@@ -34,7 +34,7 @@ class Recovery(unittest.TestCase):
         record(self.s,self.e,AI[-1],30,NOW+603)
         self.check(NOW+603,4,4)
     def test_source_recovery(self):
-        for _ in range(30):record(self.s,{},'base',0,NOW+1)
+        for _ in range(60):record(self.s,{},'base',0,NOW+1)
         self.check(NOW+1,1,1)
         record(self.s,self.e,'base',40,NOW+901)
         self.check(NOW+901,1,1)
