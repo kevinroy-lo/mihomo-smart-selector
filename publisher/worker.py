@@ -756,8 +756,10 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
     # consume requests, probe nodes, or replace the last known-good publication.
     if policies is None:return None
     nodes=catalog(cfg,state,now,get)
+    required_policies = [str(item).upper() for item in cfg.get('required', ['ALL']) if item]
+    hard_regions = {"US","HK","JP","SG","TW"}.issubset(set(required_policies))
     used=refresh_batch(folder,nodes,state,now,policies,engine,workers,budget)
-    jobs=schedule(nodes,state,now,budget=max(0,budget-used),limit=90)
+    jobs=schedule(nodes,state,now,budget=max(0,budget-used),limit=90,hard_regions=hard_regions)
     if jobs: apply_jobs(nodes,state,now,jobs,engine,workers)
     atomic(file,state)
     if cfg.get('_revision'):
