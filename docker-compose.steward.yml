@@ -74,7 +74,7 @@ services:
       STEWARD_FEED_DIR: /feed
       OPENBOX_BASE_URL: http://192.168.3.1:3036
       OPENBOX_PASSWORD_FILE: /run/secrets/openbox_password
-      STEWARD_CORE: /usr/local/bin/mihomo
+      STEWARD_CORE: /usr/local/bin/steward-probe-core
       STEWARD_PROBE_BUDGET: "24"
       STEWARD_PROBE_WORKERS: "4"
       PYTHONPATH: /libext
@@ -83,7 +83,7 @@ services:
     volumes:
       - /vol1/1000/Docker/node-steward/feed:/feed:rw
       - /vol1/1000/Docker/node-steward/feed/publisher:/app/publisher:ro
-      - /vol1/1000/Docker/node-steward/bin/mihomo:/usr/local/bin/mihomo:ro
+      - /vol1/1000/Docker/node-steward/bin/mihomo:/usr/local/bin/steward-probe-core:ro
       - /usr/lib/python3/dist-packages/yaml:/libext/yaml:ro
       - /vol1/1000/Docker/node-steward/private/openbox-password:/run/secrets/openbox_password:ro
     read_only: true
