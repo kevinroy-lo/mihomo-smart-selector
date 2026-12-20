@@ -453,7 +453,7 @@ def catalog(cfg,state,now,get=fetch):
     state['nodes']={k:v for k,v in state['nodes'].items() if k in live}
     return live
 
-def schedule(nodes,state,now,budget=12,limit=30):
+def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False):
     # Persist each source's turn so even a single slot per round makes progress.
     # Service probes are expensive; only rank-selected base-healthy nodes get
     # them. Discovery resumes only while the shortlist is not full.
@@ -488,7 +488,7 @@ def schedule(nodes,state,now,budget=12,limit=30):
             short.append(row);short_keys.add(row[1])
     short_keys={k for _,k in short}
     catalog_regions={str(region or '').upper() for _sid,_proxy,region in nodes.values()}
-    regional_contract=set(regional_ready).issubset(catalog_regions)
+    regional_contract=hard_regions and set(regional_ready).issubset(catalog_regions)
     need_regions=regional_contract and any(len(regional_ready[region])<15 for region in regional_ready)
     need=len(short)<limit or need_regions
     regional_scheduled=Counter()
@@ -542,11 +542,23 @@ def schedule(nodes,state,now,budget=12,limit=30):
                 for sid,q in group.items():
                     for row in q:
                         node_region=str(nodes[row[1]][2] or '').upper()
-                        if node_region in deficient:
-                            pending.append((regional_successes[node_region]+regional_scheduled[node_region],
-                                            0 if queue_name=='discover' else 1,row[0],row[1],sid,queue_name,row,node_region))
+                        if node_region not in deficient:
+                            continue
+                        source=state['sources'].get(sid,{})
+                        evidence=state['nodes'].get(row[1],{}) or {}
+                        metric=(evidence.get('metrics') or {}).get('base',{}) or {}
+                        recent=(evidence.get('recent') or {}).get('base',[]) or []
+                        has_history=(int(metric.get('successes',0) or 0)>0
+                                     or any(isinstance(v,(int,float)) and v>0 for v in recent))
+                        # Recover a cooling source from historically successful
+                        # nodes before spending the batch on unseen candidates.
+                        recovery_priority=0 if source.get('level') and has_history else 1
+                        pending.append((recovery_priority,
+                                        regional_successes[node_region]+regional_scheduled[node_region],
+                                        0 if queue_name=='discover' else 1,
+                                        row[0],row[1],sid,queue_name,row,node_region))
             if pending:
-                _load,_kind,_at,_key,sid,queue_name,row,node_region=min(pending)
+                _recovery,_load,_kind,_at,_key,sid,queue_name,row,node_region=min(pending)
                 group=discover if queue_name=='discover' else refresh
                 group[sid].remove(row)
                 source=state['sources'][sid]
@@ -576,11 +588,34 @@ def schedule(nodes,state,now,budget=12,limit=30):
                 job=group[sid].pop()
             else:
                 q=group[sid]
-                index=min(range(len(q)),key=lambda i:(
-                    (regional_successes.get(str(nodes[q[i][1]][2] or '').upper(),0)
-                     + regional_scheduled.get(str(nodes[q[i][1]][2] or '').upper(),0))
-                    if str(nodes[q[i][1]][2] or '').upper() in regional_ready else 1_000_000,
-                    q[i][0],q[i][1]))
+                if s.get('level'):
+                    # A cooling source needs two real successes to recover.
+                    # Prefer nodes with historical successful evidence so the
+                    # first recovery tick does not spend its only base probe on
+                    # an unseen candidate and immediately deepen the cooldown.
+                    def recovery_key(i):
+                        row=q[i]
+                        evidence=state['nodes'].get(row[1],{}) or {}
+                        metric=(evidence.get('metrics') or {}).get('base',{}) or {}
+                        recent=(evidence.get('recent') or {}).get('base',[]) or []
+                        successes=int(metric.get('successes',0) or 0)
+                        attempts=int(metric.get('attempts',0) or 0)
+                        has_history=successes>0 or any(isinstance(v,(int,float)) and v>0 for v in recent)
+                        return (
+                            0 if has_history else 1,
+                            -(successes/max(1,attempts)),
+                            -successes,
+                            int(metric.get('consecutive_failures',0) or 0),
+                            -int(metric.get('last_at',0) or 0),
+                            row[0],row[1],
+                        )
+                    index=min(range(len(q)),key=recovery_key)
+                else:
+                    index=min(range(len(q)),key=lambda i:(
+                        (regional_successes.get(str(nodes[q[i][1]][2] or '').upper(),0)
+                         + regional_scheduled.get(str(nodes[q[i][1]][2] or '').upper(),0))
+                        if str(nodes[q[i][1]][2] or '').upper() in regional_ready else 1_000_000,
+                        q[i][0],q[i][1]))
                 job=q.pop(index)
                 node_region=str(nodes[job[1]][2] or '').upper()
                 if node_region in regional_ready: regional_scheduled[node_region]+=1

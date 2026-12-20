@@ -115,7 +115,7 @@ def record(source,e,service,ms,now):
         if ms<=0:
             source['generation']+=1
             source['level']=min(5,source['level']+1)
-        source['until']=now+(600 if ms>0 else 900*2**(source['level']-1))
+        source['until']=now if ms>0 else now+(900*2**(source['level']-1))
     elif len(window)>=30 and sum(window[-30:])==0:
         source['generation']+=1
         source.update(level=1,until=now+900,recovered=0)
