@@ -364,6 +364,7 @@ type publicPoolNode struct {
 	ID                  string   `json:"id"`
 	Name                string   `json:"name"`
 	Source              string   `json:"source"`
+	SourceClass         string   `json:"source_class"`
 	Region              string   `json:"region"`
 	Protocol            string   `json:"protocol"`
 	Score               *float64 `json:"score"`
