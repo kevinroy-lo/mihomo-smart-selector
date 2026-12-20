@@ -7,12 +7,14 @@ This script only reconciles group members and never sends subscription data to
 the groups endpoint.
 """
 import fcntl
+import copy
 import json
 import os
 import pathlib
 import subprocess
 import time
 import urllib.request
+import urllib.error
 import http.cookiejar
 
 ROOT = pathlib.Path('/vol1/1000/Docker/node-steward')
@@ -24,10 +26,14 @@ ROUTE_DEV = 'enp1s0-ovs'
 ROUTE_GATEWAY = '192.168.1.50'
 ROUTE_TABLE = '52'
 ROUTE_TARGET = '192.168.3.1/32'
+STEWARD_URL = os.environ.get('NODE_STEWARD_URL', 'http://192.168.3.1:8090').rstrip('/')
+STEWARD_TOKEN_FILE = pathlib.Path(os.environ.get(
+    'NODE_STEWARD_ENV', str(ROOT / 'config/node-steward.env')
+))
 RAW_PATTERNS = ('yoyapai', 'wulabing', 'spread-dev', 'ss-server', 'NodeSteward高可用 |')
 MANAGED = (
     'Steward-美国-自动', 'Steward-日本-自动', 'Steward-新加坡-自动',
-    'Steward-香港-自动', 'Steward-YouTube-自动', 'Steward-Spotify-自动',
+    'Steward-香港-自动', 'Steward-台湾-自动', 'Steward-YouTube-自动', 'Steward-Spotify-自动',
     'Steward-AI-通用', 'Steward-所有-自动', '所有-手动',
     'AI 通用', '常用-自动',
 )
@@ -44,6 +50,36 @@ def route_guard():
 def get_json(opener, path):
     with opener.open(BASE + path, timeout=30) as response:
         return json.load(response)
+
+
+def steward_token():
+    for line in STEWARD_TOKEN_FILE.read_text().splitlines():
+        if line.startswith('NODE_STEWARD_TOKEN='):
+            return line.split('=', 1)[1].strip()
+    raise RuntimeError('NODE_STEWARD_TOKEN missing')
+
+
+def get_steward_json(path):
+    request = urllib.request.Request(
+        STEWARD_URL + path,
+        headers={'Authorization': 'Bearer ' + steward_token(), 'Accept': 'application/json'},
+    )
+    last_error = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as exc:
+            last_error = exc
+            if exc.code != 503 or attempt == 2:
+                raise
+            time.sleep(attempt + 1)
+        except (urllib.error.URLError, TimeoutError) as exc:
+            last_error = exc
+            if attempt == 2:
+                raise
+            time.sleep(attempt + 1)
+    raise last_error or RuntimeError('Steward API read failed')
 
 
 def put_groups(opener, groups):
@@ -94,13 +130,64 @@ def main():
             print('SKIP output-subscription-missing', flush=True)
             return 0
 
+        groups = before.get('groups', [])
+        if not any(group.get('name') == 'Steward-台湾-自动' for group in groups):
+            template = next((group for group in groups if group.get('name') == 'Steward-香港-自动'), None)
+            if template:
+                taiwan = copy.deepcopy(template)
+                taiwan['id'] = 'steward-auto-tw-urltest-' + str(int(time.time() * 1000))
+                taiwan['name'] = 'Steward-台湾-自动'
+                taiwan['members'] = []
+                groups.append(taiwan)
+
         nodes = [
             item for item in before.get('availableNodes', [])
             if item.get('subscription') == 'NodeSteward高可用' and item.get('name')
         ]
+        available_names = {item['name'] for item in nodes}
+        try:
+            publication = get_steward_json('/api/v1/publication')
+        except urllib.error.HTTPError as exc:
+            if exc.code in (404, 503):
+                print('SKIP publication-unavailable status=%s' % exc.code, flush=True)
+                return 0
+            raise
+        except (urllib.error.URLError, TimeoutError) as exc:
+            print('SKIP steward-unreachable error=%s' % type(exc).__name__, flush=True)
+            return 0
+        published_rows = [item for item in publication.get('selection', [])
+                          if isinstance(item, dict) and item.get('name')]
+        if not published_rows:
+            print('SKIP publication-empty', flush=True)
+            return 0
+        published_names = {row['name'] for row in published_rows}
+        if any(name not in available_names for name in published_names):
+            try:
+                refresh_request = urllib.request.Request(
+                    BASE + '/api/openbox/subscriptions/' + str(output['id']) + '/refresh',
+                    data=b'{}', headers={'Content-Type': 'application/json'}, method='POST',
+                )
+                with opener.open(refresh_request, timeout=180) as response:
+                    refresh_result = json.load(response)
+                before = get_json(opener, '/api/openbox/groups')
+                groups = before.get('groups', [])
+                nodes = [
+                    item for item in before.get('availableNodes', [])
+                    if item.get('subscription') == 'NodeSteward高可用' and item.get('name')
+                ]
+                available_names = {item['name'] for item in nodes}
+                print('REFRESH output-subscription nodeCount=%s changed=%s' %
+                      (refresh_result.get('nodeCount'), refresh_result.get('changed')), flush=True)
+            except (OSError, ValueError, urllib.error.HTTPError) as exc:
+                print('SKIP output-subscription-refresh error=%s' % type(exc).__name__, flush=True)
+                return 0
+        if any(name not in available_names for name in published_names):
+            print('SKIP output-subscription-not-refreshed published=%d available=%d' %
+                  (len(published_names), len(available_names)), flush=True)
+            return 0
+        nodes = [item for item in nodes if item['name'] in published_names]
         all_names = list(dict.fromkeys(item['name'] for item in nodes))
         all_name_set = set(all_names)
-        groups = before.get('groups', [])
         by_name = {group.get('name'): group for group in groups}
         group_names = set(by_name)
         valid = all_name_set | group_names
@@ -114,33 +201,17 @@ def main():
                     group['members'] = clean
                     changed = True
 
+        row_by_name = {item['name']: item for item in published_rows}
         regions = {
-            'US': [item['name'] for item in nodes if item.get('region') == '美国'],
-            'JP': [item['name'] for item in nodes if item.get('region') == '日本'],
-            'SG': [item['name'] for item in nodes if item.get('region') == '新加坡'],
-            'HK': [item['name'] for item in nodes if item.get('region') == '香港'],
+            code: [name for name in all_names if row_by_name[name].get('region') == code]
+            for code in ('US', 'JP', 'SG', 'HK', 'TW')
         }
-        pool_path = ROOT / 'feed' / 'pool.json'
-        verified_all_names = None
-        try:
-            pool = json.loads(pool_path.read_text())
-            feed_rows_by_name = {}
-            for item in pool.get('nodes', []):
-                if item.get('name'):
-                    feed_rows_by_name.setdefault(item['name'], []).append(item)
-            verified_all_names = {
-                name for name, items in feed_rows_by_name.items()
-                if items and all('ALL' in (item.get('verified_policies') or []) for item in items)
-            }
-            # Regional/service groups intentionally retain candidate fill-ins;
-            # only the aggregate ALL group is restricted to verified evidence.
-            youtube = [
-                name for name in all_names
-                if any('YOUTUBE' in (item.get('policies') or [])
-                       for item in feed_rows_by_name.get(name, []))
-            ]
-        except (FileNotFoundError, json.JSONDecodeError, OSError):
-            youtube = []
+        verified_all_names = {
+            name for name in all_names
+            if 'ALL' in (row_by_name[name].get('verified_policies') or [])
+        }
+        youtube = [name for name in all_names
+                   if 'YOUTUBE' in (row_by_name[name].get('verified_policies') or [])]
 
         # ``current.json`` also carries regional candidates used to keep each
         # regional policy at its requested size. They are not high-availability
@@ -160,6 +231,7 @@ def main():
             ('Steward-日本-自动', regions['JP']),
             ('Steward-新加坡-自动', regions['SG']),
             ('Steward-香港-自动', regions['HK']),
+            ('Steward-台湾-自动', regions['TW']),
             ('Steward-AI-通用', regions['US'] + regions['JP']),
             ('所有-手动', all_names),
             ('AI 通用', regions['US'] + regions['JP']),
