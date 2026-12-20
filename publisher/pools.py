@@ -111,7 +111,7 @@ def record(source,e,service,ms,now):
     if source.get('level',0):
         source['recovered']=source.get('recovered',0)+1 if ms>0 else 0
         if source['recovered']>=2:
-            source.update(level=0,until=0,window=[1,1],recovered=0);return
+            source.update(level=0,until=0,window=[1,1],recovered=0,recovery_mode=False);return
         if ms<=0:
             if source.get('recovery_mode'):
                 # During an operator initiated recovery, one bad candidate
