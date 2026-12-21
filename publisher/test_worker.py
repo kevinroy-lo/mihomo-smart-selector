@@ -1,4 +1,4 @@
-import unittest,base64,threading,http.server,urllib.parse as url,json,worker
+import unittest,base64,threading,http.server,urllib.parse as url,json,worker,os
 from worker import *
 from pools import *
 NOW=1800000000
@@ -301,6 +301,42 @@ class Checks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d,patch('worker.subprocess.Popen',return_value=proc),patch('worker.time.sleep'),patch.object(Core,'get',side_effect=replies) as get:
             c=Core(Path(d),[{'name':'a'},{'name':'b'}]);c.close()
             self.assertEqual([call.args for call in get.call_args_list],[('proxies',)]*3)
+    def test_core_ready_timeout_uses_configured_window(self):
+        from unittest.mock import patch,Mock
+        proc=Mock();proc.poll.return_value=None
+        with tempfile.TemporaryDirectory() as d, \
+             patch.dict(os.environ,{'STEWARD_CORE_READY_TIMEOUT':'4'},clear=False), \
+             patch('worker.subprocess.Popen',return_value=proc), \
+             patch('worker.time.sleep'), \
+             patch.object(Core,'get',return_value={'proxies':{}}) as get:
+            with self.assertRaises(RuntimeError):
+                Core(Path(d),[{'name':'a'}])
+            self.assertEqual(get.call_count,80)
+
+    def test_core_ready_timeout_has_three_second_floor(self):
+        from unittest.mock import patch,Mock
+        proc=Mock();proc.poll.return_value=None
+        with tempfile.TemporaryDirectory() as d, \
+             patch.dict(os.environ,{'STEWARD_CORE_READY_TIMEOUT':'0.1'},clear=False), \
+             patch('worker.subprocess.Popen',return_value=proc), \
+             patch('worker.time.sleep'), \
+             patch.object(Core,'get',return_value={'proxies':{}}) as get:
+            with self.assertRaises(RuntimeError):
+                Core(Path(d),[{'name':'a'}])
+            self.assertEqual(get.call_count,60)
+
+    def test_core_ready_timeout_invalid_value_falls_back_to_thirty(self):
+        from unittest.mock import patch,Mock
+        proc=Mock();proc.poll.return_value=None
+        with tempfile.TemporaryDirectory() as d, \
+             patch.dict(os.environ,{'STEWARD_CORE_READY_TIMEOUT':'invalid'},clear=False), \
+             patch('worker.subprocess.Popen',return_value=proc), \
+             patch('worker.time.sleep'), \
+             patch.object(Core,'get',return_value={'proxies':{}}) as get:
+            with self.assertRaises(RuntimeError):
+                Core(Path(d),[{'name':'a'}])
+            self.assertEqual(get.call_count,600)
+
     def test_core(self):
         class Local(http.server.BaseHTTPRequestHandler):
             def log_message(self,*args):pass
