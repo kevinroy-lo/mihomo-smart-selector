@@ -29,6 +29,30 @@ class Checks(unittest.TestCase):
             self.assertEqual(manifest['total'],snap['total'])
             self.assertEqual(len(json.loads((folder/'publication-history.json').read_text())),1)
 
+    def test_business_policy_names_are_explicit_and_synced(self):
+        nodes=entries(RAW,'a','US');state={'nodes':{},'sources':{'a':{'class':'自有'}}}
+        keys=list(nodes)
+        for key in keys:
+            record(state['sources']['a'],state['nodes'].setdefault(key,{}),'base',55,NOW)
+        for service in ('chatgpt','gemini','claude','youtube','spotify'):
+            record(state['sources']['a'],state['nodes'][keys[0]],service,60,NOW)
+        record(state['sources']['a'],state['nodes'][keys[1]],'youtube',60,NOW)
+        policies=[
+            dict(id='ALL',name='全局高可用',region='',services=[],keep=6,per_source=6,batch_size=12),
+            dict(id='AI',name='AI 通用',region='',services=['chatgpt','gemini','claude'],keep=6,per_source=6,batch_size=12),
+            dict(id='YOUTUBE',name='YouTube',region='',services=['youtube'],keep=6,per_source=6,batch_size=12),
+            dict(id='SPOTIFY',name='Spotify',region='',services=['spotify'],keep=6,per_source=6,batch_size=12),
+        ]
+        snap,selection=publish_with_policies_details(nodes,state,NOW,required=['ALL'],policies=policies)
+        names=[row['output_name'] for row in selection]
+        yaml_names=[row['name'] for row in yaml.safe_load(snap['openbox'])['proxies']]
+        sr_names=[url.unquote(line.rsplit('#',1)[-1]) for line in base64.b64decode(snap['sr']).decode().splitlines()]
+        self.assertIn('自有-美国-01 · AI+YouTube+Spotify',names)
+        self.assertIn('自有-美国-03 · YouTube',names)
+        self.assertIn('自有-美国-02',names)
+        self.assertEqual(yaml_names,sr_names)
+        self.assertEqual(set(names),set(yaml_names))
+
     def test_candidate_is_not_reported_as_verified(self):
         nodes=entries(RAW,'a');state={'nodes':{},'sources':{'a':{}}}
         for key in nodes:
@@ -157,8 +181,8 @@ class Checks(unittest.TestCase):
             rows=load_policies(Path(d))
             self.assertEqual([row['id'] for row in rows],['ALL','AI','YOUTUBE','SPOTIFY','US','HK','JP','SG','TW'])
             self.assertEqual(rows[2]['keep'],10)
-            self.assertEqual(rows[2]['per_source'],10)
-            self.assertTrue(all(row['keep']==15 and row['per_source']==15 for row in rows[4:]))
+            self.assertEqual(rows[2]['per_source'],5)
+            self.assertTrue(all(row['keep']==15 and row['per_source']==8 for row in rows[4:]))
             saved=json.loads((Path(d)/'managed'/'policies.json').read_text())
             self.assertEqual(saved['policies'],rows)
     def test_invalid_policies_preserve_last_publication(self):

@@ -51,6 +51,26 @@ class Recovery(unittest.TestCase):
     def test_gap(self):
         record(self.s,self.e,'base',45,NOW+1800)
         self.check(NOW+1800,1,0)
+
+    def test_cooling_recovery_ignores_old_failure_backoff(self):
+        source = self.st['sources']['a']
+        source.update(level=2, generation=3, until=NOW+60)
+        evidence = self.st['nodes'][self.keys[0]]
+        evidence['base'] = {'generation': 3, 'at': NOW-3600, 'ms': 0, 'fail': 5}
+        evidence['metrics']['base'] = {
+            'attempts': 8, 'successes': 6, 'last_at': NOW-3600,
+            'last_ms': 0, 'consecutive_failures': 2,
+        }
+        evidence['recent']['base'] = [42, 55, 0, 0]
+        recovery_nodes = {key: row for key, row in self.nodes.items() if row[0] == 'a'}
+        jobs = schedule(recovery_nodes, self.st, NOW+61, budget=4)
+        first = next((key for key, service in jobs if service == 'base'), None)
+        self.assertIsNotNone(first)
+        self.assertTrue(self.st['sources']['a'].get('recovery_mode'))
+        record(source, self.st['nodes'][first], 'base', 40, NOW+61)
+        second_round = schedule(recovery_nodes, self.st, NOW+62, budget=1)
+        self.assertIn((first, 'base'), second_round)
+
     def test_infrastructure_unknown(self):
         record(self.s,self.e,'base',None,NOW+600)
         self.check(NOW+601,4,4);self.assertEqual(self.s,{})

@@ -5,6 +5,7 @@ from subgate_codec import outbound_to_uri
 AI=('chatgpt','gemini','claude')
 SERVICES=('youtube','spotify')+AI
 REGION_NAMES={'US':'美国','HK':'香港','JP':'日本','SG':'新加坡','TW':'台湾'}
+BUSINESS_NAMES={'AI':'AI','YOUTUBE':'YouTube','SPOTIFY':'Spotify'}
 # Consecutive-failure window for the source circuit breaker. Discovery probes
 # many dead candidates, so a 30-probe all-fail streak is not evidence of a
 # source outage; 60 keeps a real outage (every node dead) detectable within a
@@ -143,16 +144,34 @@ def due(e,k,t):
     return not r or t-r['at'] >= (600 if not r['fail'] else min(14400,600*2**min(5,r['fail']-1)))
 
 def rank(e):
-    a=e.get('samples',[]);b=[x for x in a if x>0]
-    if not b:return 10**9
-    m=statistics.median(b)
-    attempts=int(e.get('metrics',{}).get('base',{}).get('attempts',len(a)))
-    successes=int(e.get('metrics',{}).get('base',{}).get('successes',len(b)))
-    failure_penalty=500*(1-(successes/max(1,attempts)))
-    return m+statistics.median(abs(x-m) for x in b)+1200*(len(a)-len(b)+1)/(len(a)+2)+failure_penalty
+    """Rank with recent reliability evidence, so old failures decay out.
+
+    ``recent.base`` is an ordered, rolling window maintained by ``record``.
+    Use a light recency weight inside that window and a smoothed failure rate;
+    lifetime counters remain useful for display but must not pin a recovered
+    node to a poor score forever.
+    """
+    samples=e.get('recent',{}).get('base') or e.get('samples',[])
+    samples=[x for x in samples[-12:] if isinstance(x,(int,float))]
+    good=[x for x in samples if x>0]
+    if not good:return 10**9
+    # Exponentially weight recent observations more heavily. ``recent`` is in
+    # chronological order, so the newest result has age zero.
+    weights=[0.78**(len(samples)-1-index) for index in range(len(samples))]
+    weight_total=sum(weights) or 1.0
+    weighted_latency=sum(value*weight for value,weight in zip(samples,weights) if value>0)/sum(
+        weight for value,weight in zip(samples,weights) if value>0
+    )
+    recent_success=(sum(weight for value,weight in zip(samples,weights) if value>0)+1.0)/(weight_total+2.0)
+    good=[value for value in samples if value>0]
+    median=statistics.median(good)
+    p90=sorted(good)[min(len(good)-1,int((len(good)-1)*0.9))]
+    deviation=statistics.median(abs(value-median) for value in good)
+    return weighted_latency+0.35*deviation+0.20*max(0,p90-median)+700*(1-recent_success)
 
 def _rank_for(evidence):
-    if not any(value > 0 for value in evidence.get('samples', [])):
+    samples=evidence.get('recent',{}).get('base') or evidence.get('samples',[])
+    if not any(isinstance(value,(int,float)) and value > 0 for value in samples):
         return 10**9
     return rank(evidence)
 
@@ -279,10 +298,9 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         source = state['sources'][sid]
         if source.get('level'):
             continue
-        if policy_specs and str(region or '').upper() not in ('US', 'HK', 'JP', 'SG', 'TW'):
-            continue
         # Publish only nodes with fresh successful base evidence. Regional
-        # groups are high-availability pools, not candidate queues.
+        # groups are high-availability pools, not candidate queues. ALL also
+        # accepts an unknown region; region-specific policies stay strict.
         if not current_base(source, e, now):
             continue
         labels = ['ALL'] + ([region] if region else []) + [k.upper() for k in SERVICES if valid(e, k, now)]
@@ -381,10 +399,14 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         region_name = REGION_NAMES.get(str(nodes[key][2] or '').upper(), '其他')
         counter_key = (source_class, region_name)
         sequence[counter_key] += 1
-        output['name'] = f'{source_class}-{region_name}-{sequence[counter_key]:02d}'
+        identity_name = f'{source_class}-{region_name}-{sequence[counter_key]:02d}'
+        business_tags = [BUSINESS_NAMES[tag] for tag in ('AI', 'YOUTUBE', 'SPOTIFY') if tag in verified]
+        suffix = ' · ' + '+'.join(business_tags) if business_tags else ''
+        output['name'] = identity_name + suffix
         while output['name'] in names:
             sequence[counter_key] += 1
-            output['name'] = f'{source_class}-{region_name}-{sequence[counter_key]:02d}'
+            identity_name = f'{source_class}-{region_name}-{sequence[counter_key]:02d}'
+            output['name'] = identity_name + suffix
         names.add(output['name'])
         selection[-1]['output_name'] = output['name']
         sr.append(normalize(output))

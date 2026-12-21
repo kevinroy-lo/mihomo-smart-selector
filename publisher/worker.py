@@ -2,20 +2,20 @@ import os, time, json, secrets, tempfile, subprocess, fcntl, urllib.request as u
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from pools import SERVICES, normalize, ident, publish, publish_with_policies_details, current_base, due, record, rank, valid, health_summary
+from pools import SERVICES, normalize, ident, proxy_ident, publish, publish_with_policies_details, current_base, due, record, rank, _rank_for, valid, health_summary
 import re, http.cookiejar
 from formats import parse_payload, singbox_outbound
 TARGETS={'base':('https://www.gstatic.com/generate_204',204),'youtube':('https://www.youtube.com/generate_204',204),'spotify':('https://open.spotify.com/',200),'chatgpt':('https://chatgpt.com/',200),'gemini':('https://gemini.google.com/',200),'claude':('https://claude.ai/robots.txt',200)}
 DEFAULT_POLICIES=[
-    dict(id='ALL',name='全局高可用',region='',services=[],keep=75,per_source=75,batch_size=12,enabled=True),
-    dict(id='AI',name='AI 通用',region='',services=['chatgpt','gemini','claude'],keep=6,per_source=6,batch_size=12,enabled=True),
-    dict(id='YOUTUBE',name='YouTube',region='',services=['youtube'],keep=10,per_source=10,batch_size=12,enabled=True),
-    dict(id='SPOTIFY',name='Spotify',region='',services=['spotify'],keep=6,per_source=6,batch_size=12,enabled=True),
-    dict(id='US',name='美国',region='US',services=[],keep=15,per_source=15,batch_size=12,enabled=True),
-    dict(id='HK',name='香港',region='HK',services=[],keep=15,per_source=15,batch_size=12,enabled=True),
-    dict(id='JP',name='日本',region='JP',services=[],keep=15,per_source=15,batch_size=12,enabled=True),
-    dict(id='SG',name='新加坡',region='SG',services=[],keep=15,per_source=15,batch_size=12,enabled=True),
-    dict(id='TW',name='台湾',region='TW',services=[],keep=15,per_source=15,batch_size=12,enabled=True),
+    dict(id='ALL',name='全局高可用',region='',services=[],keep=30,per_source=15,batch_size=12,enabled=True),
+    dict(id='AI',name='AI 通用',region='',services=['chatgpt','gemini','claude'],keep=15,per_source=8,batch_size=12,enabled=True),
+    dict(id='YOUTUBE',name='YouTube',region='',services=['youtube'],keep=10,per_source=5,batch_size=12,enabled=True),
+    dict(id='SPOTIFY',name='Spotify',region='',services=['spotify'],keep=15,per_source=8,batch_size=12,enabled=True),
+    dict(id='US',name='美国',region='US',services=[],keep=15,per_source=8,batch_size=12,enabled=True),
+    dict(id='HK',name='香港',region='HK',services=[],keep=15,per_source=8,batch_size=12,enabled=True),
+    dict(id='JP',name='日本',region='JP',services=[],keep=15,per_source=8,batch_size=12,enabled=True),
+    dict(id='SG',name='新加坡',region='SG',services=[],keep=15,per_source=8,batch_size=12,enabled=True),
+    dict(id='TW',name='台湾',region='TW',services=[],keep=15,per_source=8,batch_size=12,enabled=True),
 ]
 OPENBOX_PUBLIC_SOURCE_NAMES = frozenset({
     'github-pawdroid', 'github-freenodes', 'github-xyfqzy',
@@ -172,38 +172,67 @@ def policy_due_jobs(nodes,state,now,policy,budget=None):
 
 def pool_view(nodes,state,now,selection,cfg):
     source_names={ident(spec.get('url','')):spec.get('name','未命名来源') for spec in cfg.get('sources',[])}
+    active_fingerprints={str(item.get('fingerprint')) for item in selection if item.get('fingerprint')}
     selection_by_key={item.get('key'):item for item in selection if item.get('key')}
     rows=[]
-    for selected in selection:
-        key=selected['key']
-        if key not in nodes:
-            continue
-        sid,proxy,region=nodes[key]
+    standby_candidates={}
+    for key,(sid,proxy,region) in nodes.items():
         source=state['sources'].get(sid,{})
         evidence=state['nodes'].get(key,{})
-        source_class = str(source.get('class') or ('自有' if 'openbox' in str(source.get('label','')).lower() else '公益'))
-        candidate_policy = any(
-            policy in {'US', 'HK', 'JP', 'SG', 'TW', 'YOUTUBE'}
-            for policy in selected.get('policies', [])
-        )
-        if source.get('level',0)>0 or (not current_base(source,evidence,now) and not candidate_policy): continue
-        samples=[value for value in evidence.get('samples',[]) if isinstance(value,(int,float)) and value>0]
-        success=sum(1 for value in evidence.get('samples',[]) if value>0)
-        base_health=health_summary(evidence,'base')
-        rows.append(dict(id=key[:16],name=str(selected.get('output_name') or proxy.get('name','节点'))[:160],
-                         source=source_names.get(sid,sid[:12]),source_class=source_class,region=region or '未识别',
-                         protocol=str(proxy.get('type','')),
-                         score=round(float(rank(evidence)),1) if samples else None,
-                         delay_ms=base_health['last_ms'],
-                         success_rate=base_health['success_rate'],
-                         policies=selected['policies'],last_probe=base_health['last_at'],
-                         health=selection_by_key.get(key,{}).get('health','candidate'),
-                         verified_policies=selection_by_key.get(key,{}).get('verified_policies',[]),
-                         candidate_policies=selection_by_key.get(key,{}).get('candidate_policies',[]),
-                         attempts=base_health['attempts'],successes=base_health['successes'],
-                         consecutive_failures=base_health['consecutive_failures']))
+        source_class=str(source.get('class') or ('自有' if 'openbox' in str(source.get('label','')).lower() else '公益'))
+        selected=selection_by_key.get(key)
+        fingerprint=proxy_ident(proxy)
+        eligible_for_row=(selected is not None and not source.get('level') and (
+            current_base(source,evidence,now) or any(
+                policy in {'US','HK','JP','SG','TW','YOUTUBE'} for policy in selected.get('policies',[])
+            )))
+        if eligible_for_row:
+            base_health=health_summary(evidence,'base')
+            rows.append(dict(id=key[:16],name=str(selected.get('output_name') or proxy.get('name','节点'))[:160],
+                             source=source_names.get(sid,sid[:12]),source_class=source_class,region=region or '未识别',
+                             protocol=str(proxy.get('type','')),
+                             score=round(float(rank(evidence)),1) if _rank_for(evidence)<10**9 else None,
+                             delay_ms=base_health['last_ms'],success_rate=base_health['success_rate'],
+                             policies=selected['policies'],last_probe=base_health['last_at'],
+                             health=selected.get('health','candidate'),role='active',
+                             verified_policies=selected.get('verified_policies',[]),
+                             candidate_policies=selected.get('candidate_policies',[]),
+                             attempts=base_health['attempts'],successes=base_health['successes'],
+                             consecutive_failures=base_health['consecutive_failures']))
+        if (fingerprint in active_fingerprints or source.get('level')
+                or not current_base(source,evidence,now)):
+            continue
+        candidate=dict(key=key,fingerprint=fingerprint,sid=sid,proxy=proxy,region=region,
+                       score=rank(evidence),evidence=evidence,source_class=source_class)
+        previous=standby_candidates.get(fingerprint)
+        if previous is None or candidate['score']<previous['score']:
+            standby_candidates[fingerprint]=candidate
+
     rows.sort(key=lambda row:(row['score'] is None,row['score'] or 0,row['name']))
-    return dict(at=now,total=len(rows),nodes=rows)
+    try:per_source=max(0,min(20,int(os.getenv('STEWARD_RESERVE_PER_SOURCE','5'))))
+    except (TypeError,ValueError):per_source=5
+    try:total_limit=max(0,min(40,int(os.getenv('STEWARD_RESERVE_TOTAL','10'))))
+    except (TypeError,ValueError):total_limit=10
+    source_counts=Counter()
+    standby=[]
+    remaining=list(standby_candidates.values())
+    while remaining and len(standby)<total_limit and per_source:
+        eligible=[item for item in remaining if source_counts[item['sid']]<per_source]
+        if not eligible:break
+        item=min(eligible,key=lambda value:(source_counts[value['sid']],value['score'],value['fingerprint']))
+        remaining.remove(item);source_counts[item['sid']]+=1
+        health=health_summary(item['evidence'],'base')
+        standby.append(dict(
+            id=item['key'][:16],name=str(item['proxy'].get('name','节点'))[:160],
+            source=source_names.get(item['sid'],item['sid'][:12]),source_class=item['source_class'],
+            region=item['region'] or '未识别',protocol=str(item['proxy'].get('type','')),
+            score=round(float(item['score']),1),delay_ms=health['last_ms'],
+            success_rate=health['success_rate'],last_probe=health['last_at'],
+            health='verified',role='standby',verified_policies=[],candidate_policies=['ALL'],
+            attempts=health['attempts'],successes=health['successes'],
+            consecutive_failures=health['consecutive_failures']))
+    return dict(at=now,total=len(rows),nodes=rows,standby_total=len(standby),standby=standby,
+                standby_limits=dict(per_source=per_source,total=total_limit))
 
 def entries(raw,sid,region_hint=''):
     if len(raw)>4194304:raise ValueError('large source')
@@ -463,12 +492,27 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False):
     regional_ready={region:[] for region in ('US','HK','JP','SG','TW')}
     regional_successes=Counter()
     source_ready=Counter()
-    # Discovery keeps probing candidates until each source has this many fresh
-    # healthy nodes. A target of 2 left the published pool stuck at ~3 nodes;
-    # 15 matches the regional keep quota and still bounds probe churn.
-    source_ready_target=max(1,int(os.getenv('STEWARD_READY_TARGET','15')))
+    recovery_history=Counter()
+    # Maintain enough verified nodes to fill the active per-source publication
+    # cap plus a separate measured standby tier.
+    try:active_per_source=max(1,min(128,int(os.getenv('STEWARD_ACTIVE_PER_SOURCE','15'))))
+    except (TypeError,ValueError):active_per_source=15
+    try:reserve_per_source=max(0,min(20,int(os.getenv('STEWARD_RESERVE_PER_SOURCE','5'))))
+    except (TypeError,ValueError):reserve_per_source=5
+    try:
+        source_ready_target=max(1,min(128,int(os.getenv(
+            'STEWARD_READY_TARGET', str(active_per_source + reserve_per_source)
+        ))))
+    except (TypeError,ValueError):
+        source_ready_target=active_per_source + reserve_per_source
     for k,(sid,p,region) in nodes.items():
         s=state['sources'][sid];e=state['nodes'].setdefault(k,{})
+        if s.get('level'):
+            metric=(e.get('metrics') or {}).get('base',{}) or {}
+            recent=(e.get('recent') or {}).get('base',[]) or []
+            if (int(metric.get('successes',0) or 0)>0
+                    or any(isinstance(value,(int,float)) and value>0 for value in recent)):
+                recovery_history[sid]=1
         if s.get('until',0)>now:continue
         if current_base(s,e,now):
             row=(rank(e),k)
@@ -511,13 +555,30 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False):
     for k,(sid,p,region) in nodes.items():
         s=state['sources'][sid];e=state['nodes'][k]
         if s.get('until',0)>now:continue
+        recovering = bool(s.get('level')) and now >= int(s.get('until', 0) or 0)
+        metric=(e.get('metrics') or {}).get('base',{}) or {}
+        recent=(e.get('recent') or {}).get('base',[]) or []
+        recovery_candidate = recovering and (
+            not e.get('base')
+            or int(metric.get('successes', 0) or 0) > 0
+            or any(isinstance(value, (int, float)) and value > 0 for value in recent)
+        )
         if k in short_keys:
-            if due(e,'base',now):refresh.setdefault(sid,[]).append((e.get('base',{}).get('at',0),k,'base'))
+            if recovery_candidate:
+                discover.setdefault(sid,[]).append((e.get('base',{}).get('at',0),k,'base'))
+            elif due(e,'base',now):refresh.setdefault(sid,[]).append((e.get('base',{}).get('at',0),k,'base'))
             if not s.get('level'):
                 for svc in SERVICES:
                     if due(e,svc,now):tests.setdefault(sid,[]).append((e.get(svc,{}).get('at',0),k,svc))
-        elif due(e,'base',now) and (need or not e.get('base')) and (not discovery_limited[sid] or source_ready[sid] < source_ready_target):
-            discover.setdefault(sid,[]).append((e.get('base',{}).get('at',0),k,'base'))
+        else:
+            # A cooling source is already past its normal retry gate when it
+            # reaches this branch. Its old base row commonly has fail > 0,
+            # which makes due() back off for up to four hours and leaves the
+            # source with no recovery probe at all. Recovery must be allowed
+            # to choose from that historical catalog immediately; the
+            # recovery_key below still prefers nodes with prior successes.
+            if (recovery_candidate or due(e,'base',now)) and (need or not e.get('base')) and (not discovery_limited[sid] or source_ready[sid] < source_ready_target or recovering):
+                discover.setdefault(sid,[]).append((e.get('base',{}).get('at',0),k,'base'))
     for group in (refresh,discover,tests):
         if group is tests:
             # Keep a complete AI evidence set together on scarce probe budgets.
@@ -549,105 +610,124 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False):
                     q.sort(reverse=True)
     order=sorted(set(refresh)|set(discover)|set(tests))
     ix=state.get('turn',0)%max(1,len(order));order=order[ix:]+order[:ix];state['turn']=ix+1
-    while len(out)<budget:
-        n=len(out)
-        if need_regions:
-            deficient={region for region in regional_ready if regional_successes[region]<15}
-            pending=[]
-            for queue_name,group in (('discover',discover),('refresh',refresh)):
-                for sid,q in group.items():
-                    for row in q:
-                        node_region=str(nodes[row[1]][2] or '').upper()
-                        if node_region not in deficient:
-                            continue
-                        source=state['sources'].get(sid,{})
-                        evidence=state['nodes'].get(row[1],{}) or {}
-                        metric=(evidence.get('metrics') or {}).get('base',{}) or {}
-                        recent=(evidence.get('recent') or {}).get('base',[]) or []
-                        has_history=(int(metric.get('successes',0) or 0)>0
-                                     or any(isinstance(v,(int,float)) and v>0 for v in recent))
-                        # Recover a cooling source from historically successful
-                        # nodes before spending the batch on unseen candidates.
-                        recovery_priority=0 if source.get('level') and has_history else 1
-                        pending.append((recovery_priority,
-                                        regional_successes[node_region]+regional_scheduled[node_region],
-                                        0 if queue_name=='discover' else 1,
-                                        row[0],row[1],sid,queue_name,row,node_region))
-            if pending:
-                _recovery,_load,_kind,_at,_key,sid,queue_name,row,node_region=min(pending)
-                group=discover if queue_name=='discover' else refresh
-                group[sid].remove(row)
-                source=state['sources'][sid]
-                source['service_next']=True
-                source['base_turn']=(source.get('base_turn',0)+1)%5
-                regional_scheduled[node_region]+=1
-                out.append(row[-2:])
-                continue
-        if need_regions:
-            # No deficient-region task is due in this round. Waiting preserves
-            # the retry backoff instead of spending the budget on US/unknown
-            # nodes that cannot satisfy the regional publication contract.
-            break
-        for sid in order:
-            s=state['sources'][sid]
-            turn=s.get('base_turn',0)
-            base=(discover,refresh) if turn==4 else (refresh,discover)
-            if need_regions and discover.get(sid):
-                # While any required region is below quota, spend this source's
-                # slot on another base probe instead of optional service tests.
-                choices=(discover,)
+    phase_counts={'active_refresh':0,'discovery':0,'service':0}
+    recovery_scheduled=Counter()
+    try:recovery_batch=max(2,min(8,int(os.getenv('STEWARD_RECOVERY_BATCH','4'))))
+    except (TypeError,ValueError):recovery_batch=4
+
+    def take_job(group,sid,preferred=None):
+        """Take one due job while preserving per-source and recovery limits."""
+        q=group.get(sid)
+        if not q:return None
+        source=state['sources'][sid]
+        if group is discover and discovery_limited[sid]:
+            recovering=bool(source.get('level')) and now>=int(source.get('until',0) or 0)
+            remaining=source_ready_target-source_ready[sid]-source_discovery_scheduled[sid]
+            if remaining<=0 and not recovering:return None
+        if group is tests:
+            job=q.pop()
+        else:
+            if preferred is not None and preferred in q:
+                index=q.index(preferred)
+            elif source.get('level'):
+                def recovery_key(i):
+                    row=q[i]
+                    evidence=state['nodes'].get(row[1],{}) or {}
+                    metric=(evidence.get('metrics') or {}).get('base',{}) or {}
+                    recent=(evidence.get('recent') or {}).get('base',[]) or []
+                    successes=int(metric.get('successes',0) or 0)
+                    attempts=int(metric.get('attempts',0) or 0)
+                    has_history=successes>0 or any(isinstance(v,(int,float)) and v>0 for v in recent)
+                    return (0 if has_history else 1,-successes/max(1,attempts),
+                            -successes,int(metric.get('consecutive_failures',0) or 0),
+                            -int(metric.get('last_at',0) or 0),row[0],row[1])
+                index=min(range(len(q)),key=recovery_key)
             else:
-                choices=(tests,*base) if s.get('service_next') else (*base,tests)
-            if discovery_limited[sid] and discover.get(sid):
-                remaining=source_ready_target-source_ready[sid]-source_discovery_scheduled[sid]
-                if remaining<=0:
-                    choices=tuple(group for group in choices if group is not discover)
-            group=next((g for g in choices if g.get(sid)),None)
-            if group is None:continue
-            if group is tests:
-                job=group[sid].pop()
-            else:
-                q=group[sid]
-                if s.get('level'):
-                    # A cooling source needs two real successes to recover.
-                    # Prefer nodes with historical successful evidence so the
-                    # first recovery tick does not spend its only base probe on
-                    # an unseen candidate and immediately deepen the cooldown.
-                    def recovery_key(i):
-                        row=q[i]
-                        evidence=state['nodes'].get(row[1],{}) or {}
-                        metric=(evidence.get('metrics') or {}).get('base',{}) or {}
-                        recent=(evidence.get('recent') or {}).get('base',[]) or []
-                        successes=int(metric.get('successes',0) or 0)
-                        attempts=int(metric.get('attempts',0) or 0)
-                        has_history=successes>0 or any(isinstance(v,(int,float)) and v>0 for v in recent)
-                        return (
-                            0 if has_history else 1,
-                            -(successes/max(1,attempts)),
-                            -successes,
-                            int(metric.get('consecutive_failures',0) or 0),
-                            -int(metric.get('last_at',0) or 0),
-                            row[0],row[1],
-                        )
-                    index=min(range(len(q)),key=recovery_key)
-                else:
-                    index=min(range(len(q)),key=lambda i:(
-                        (regional_successes.get(str(nodes[q[i][1]][2] or '').upper(),0)
-                         + regional_scheduled.get(str(nodes[q[i][1]][2] or '').upper(),0))
-                        if str(nodes[q[i][1]][2] or '').upper() in regional_ready else 1_000_000,
-                        q[i][0],q[i][1]))
-                job=q.pop(index)
-                if group is discover:
-                    source_discovery_scheduled[sid]+=1
-                node_region=str(nodes[job[1]][2] or '').upper()
-                if node_region in regional_ready: regional_scheduled[node_region]+=1
-            out.append(job[-2:])
-            s['service_next']=group is not tests
-            if group is not tests:s['base_turn']=(turn+1)%5
-            if s.get('level'):
-                for g in base:g.pop(sid,None)
-            if len(out)==budget:break
-        if len(out)==n:break
+                index=min(range(len(q)),key=lambda i:(
+                    (regional_successes.get(str(nodes[q[i][1]][2] or '').upper(),0)
+                     +regional_scheduled.get(str(nodes[q[i][1]][2] or '').upper(),0))
+                    if str(nodes[q[i][1]][2] or '').upper() in regional_ready else 1_000_000,
+                    q[i][0],q[i][1]))
+            job=q.pop(index)
+            if group is discover:source_discovery_scheduled[sid]+=1
+            node_region=str(nodes[job[1]][2] or '').upper()
+            if node_region in regional_ready:regional_scheduled[node_region]+=1
+        source['service_next']=group is not tests
+        if group is not tests:source['base_turn']=(source.get('base_turn',0)+1)%5
+        if source.get('level') and group is not tests:
+            if recovery_history[sid]:source['recovery_mode']=True
+            recovery_scheduled[sid]+=1
+            recovery_limit=recovery_batch if recovery_history[sid] else 1
+            if recovery_scheduled[sid]>=recovery_limit:
+                for base_group in (refresh,discover):base_group.pop(sid,None)
+        return job
+
+    def run_phase(group,limit):
+        taken=0
+        while len(out)<budget and taken<limit:
+            progress=False
+            for sid in order:
+                if taken>=limit or len(out)>=budget:break
+                job=take_job(group,sid)
+                if job is None:continue
+                out.append(job[-2:]);taken+=1;progress=True
+                if group is refresh:phase_counts['active_refresh']+=1
+                elif group is discover:phase_counts['discovery']+=1
+                else:phase_counts['service']+=1
+            if not progress:break
+        return taken
+
+    # Contractual regional shortages remain the first claim on the budget.
+    # Once those are filled, ordinary operation gets explicit service floors.
+    while need_regions and len(out)<budget:
+        deficient={region for region in regional_ready if regional_successes[region]<15}
+        pending=[]
+        for queue_name,group in (('discover',discover),('refresh',refresh)):
+            for sid,q in group.items():
+                for row in q:
+                    node_region=str(nodes[row[1]][2] or '').upper()
+                    if node_region not in deficient:continue
+                    evidence=state['nodes'].get(row[1],{}) or {}
+                    metric=(evidence.get('metrics') or {}).get('base',{}) or {}
+                    recent=(evidence.get('recent') or {}).get('base',[]) or []
+                    has_history=(int(metric.get('successes',0) or 0)>0
+                                 or any(isinstance(v,(int,float)) and v>0 for v in recent))
+                    source=state['sources'].get(sid,{})
+                    pending.append((0 if source.get('level') and has_history else 1,
+                                    regional_successes[node_region]+regional_scheduled[node_region],
+                                    0 if queue_name=='discover' else 1,row[0],row[1],sid,group,row,node_region))
+        if not pending:break
+        _recovery,_load,_kind,_at,_key,sid,group,row,node_region=min(pending)
+        job=take_job(group,sid,preferred=row)
+        if job is None:continue
+        out.append(job[-2:])
+        phase_counts['discovery' if group is discover else 'active_refresh']+=1
+        need_regions=any(regional_successes[r]+regional_scheduled[r]<15 for r in regional_ready)
+
+    if not need_regions and len(out)<budget:
+        available=budget-len(out)
+        # At 24/min this is 14 active refresh, 6 discovery, 4 service checks;
+        # at 12/min it naturally scales to 7/3/2. Empty classes lend capacity.
+        active_floor=available*60//100
+        discovery_floor=available*25//100
+        service_floor=available-active_floor-discovery_floor
+        run_phase(refresh,active_floor)
+        run_phase(discover,discovery_floor)
+        run_phase(tests,service_floor)
+        # Borrow unused slots one at a time across the same classes. Rotate the
+        # first class so a sparse refresh queue cannot starve discovery.
+        borrow_groups=(refresh,discover,tests)
+        start=state.get('phase_turn',0)%len(borrow_groups)
+        borrowed_any=True
+        while len(out)<budget and borrowed_any:
+            borrowed_any=False
+            for offset in range(len(borrow_groups)):
+                group=borrow_groups[(start+offset)%len(borrow_groups)]
+                if run_phase(group,1):borrowed_any=True
+                if len(out)>=budget:break
+            start=(start+1)%len(borrow_groups)
+        state['phase_turn']=(state.get('phase_turn',0)+1)%len(borrow_groups)
+    state['scheduler']={'at':int(now),'budget':int(budget),**phase_counts}
     return out
 
 def probe_proxy(p,name):

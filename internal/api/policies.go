@@ -38,14 +38,15 @@ var policyRegions = map[string]bool{"US": true, "HK": true, "JP": true, "SG": tr
 
 func defaultPolicies() []probePolicy {
 	return []probePolicy{
-		{ID: "ALL", Name: "全局高可用", Services: []string{}, Keep: 24, PerSource: 6, BatchSize: 12, Enabled: true},
-		{ID: "AI", Name: "AI 通用", Services: []string{"chatgpt", "gemini", "claude"}, Keep: 6, PerSource: 6, BatchSize: 12, Enabled: true},
-		{ID: "YOUTUBE", Name: "YouTube", Services: []string{"youtube"}, Keep: 10, PerSource: 10, BatchSize: 12, Enabled: true},
-		{ID: "SPOTIFY", Name: "Spotify", Services: []string{"spotify"}, Keep: 6, PerSource: 6, BatchSize: 12, Enabled: true},
-		{ID: "US", Name: "美国", Region: "US", Services: []string{}, Keep: 10, PerSource: 10, BatchSize: 12, Enabled: true},
-		{ID: "HK", Name: "香港", Region: "HK", Services: []string{}, Keep: 10, PerSource: 10, BatchSize: 12, Enabled: true},
-		{ID: "JP", Name: "日本", Region: "JP", Services: []string{}, Keep: 10, PerSource: 10, BatchSize: 12, Enabled: true},
-		{ID: "SG", Name: "新加坡", Region: "SG", Services: []string{}, Keep: 10, PerSource: 10, BatchSize: 12, Enabled: true},
+		{ID: "ALL", Name: "全局高可用", Services: []string{}, Keep: 30, PerSource: 15, BatchSize: 12, Enabled: true},
+		{ID: "AI", Name: "AI 通用", Services: []string{"chatgpt", "gemini", "claude"}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
+		{ID: "YOUTUBE", Name: "YouTube", Services: []string{"youtube"}, Keep: 10, PerSource: 5, BatchSize: 12, Enabled: true},
+		{ID: "SPOTIFY", Name: "Spotify", Services: []string{"spotify"}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
+		{ID: "US", Name: "美国", Region: "US", Services: []string{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
+		{ID: "HK", Name: "香港", Region: "HK", Services: []string{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
+		{ID: "JP", Name: "日本", Region: "JP", Services: []string{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
+		{ID: "SG", Name: "新加坡", Region: "SG", Services: []string{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
+		{ID: "TW", Name: "台湾", Region: "TW", Services: []string{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
 	}
 }
 
@@ -378,12 +379,16 @@ type publicPoolNode struct {
 	Attempts            int      `json:"attempts"`
 	Successes           int      `json:"successes"`
 	ConsecutiveFailures int      `json:"consecutive_failures"`
+	Role                string   `json:"role,omitempty"`
 }
 
 type publicPool struct {
-	At    int64            `json:"at"`
-	Total int              `json:"total"`
-	Nodes []publicPoolNode `json:"nodes"`
+	At            int64            `json:"at"`
+	Total         int              `json:"total"`
+	Nodes         []publicPoolNode `json:"nodes"`
+	StandbyTotal  int              `json:"standby_total"`
+	Standby       []publicPoolNode `json:"standby"`
+	StandbyLimits map[string]int   `json:"standby_limits"`
 }
 
 func readPublicPool() (publicPool, error) {
