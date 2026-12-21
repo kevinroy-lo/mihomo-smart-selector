@@ -20,6 +20,12 @@ type Publication struct {
 	SR      string         `json:"sr,omitempty"`
 }
 
+// Fresh reports whether a publication-derived metadata document is still
+// within the evidence window used by the feed publisher.
+func Fresh(at, expires, now int64) bool {
+	return at > 0 && at <= now && expires > now && expires > at && expires-at <= 1200
+}
+
 func ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	dir := os.Getenv("STEWARD_FEED_DIR")
@@ -82,6 +88,16 @@ func ServeMeta(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "publication.json"))
 	if err != nil {
+		http.Error(w, "publication unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var freshness struct {
+		At      int64          `json:"at"`
+		Expires int64          `json:"expires"`
+		Counts  map[string]int `json:"counts"`
+		Total   int            `json:"total"`
+	}
+	if json.Unmarshal(raw, &freshness) != nil || !Fresh(freshness.At, freshness.Expires, time.Now().Unix()) || freshness.Total < 1 || freshness.Counts["ALL"] < 1 {
 		http.Error(w, "publication unavailable", http.StatusServiceUnavailable)
 		return
 	}

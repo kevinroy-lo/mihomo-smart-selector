@@ -55,3 +55,25 @@ func TestSubscriptionAccess(t *testing.T) {
 	save("current.json", "{")
 	get(x+a, 503, false)
 }
+
+func TestFresh(t *testing.T) {
+	now := int64(1800000000)
+	cases := map[string]struct {
+		at, expires int64
+		want        bool
+	}{
+		"valid":       {now - 60, now + 600, true},
+		"expired":     {now - 1200, now - 1, false},
+		"future":      {now + 1, now + 600, false},
+		"missing":     {0, 0, false},
+		"too_long":    {now - 1, now + 1201, false},
+		"zero_window": {now, now, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := Fresh(tc.at, tc.expires, now); got != tc.want {
+				t.Fatalf("Fresh(%d, %d, %d) = %v, want %v", tc.at, tc.expires, now, got, tc.want)
+			}
+		})
+	}
+}

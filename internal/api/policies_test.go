@@ -3,12 +3,14 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Uddoo/mihomo-smart-selector/internal/config"
 )
@@ -64,7 +66,8 @@ func TestPolicyAPIUsesRevisionAndKeepsPoolPublic(t *testing.T) {
 		t.Fatalf("stale policy status = %d", response.Code)
 	}
 
-	pool := `{"at":1800000000,"total":1,"nodes":[{"id":"abcdef0123456789","name":"HK-01","source":"feed","region":"HK","protocol":"vless","score":42.5,"delay_ms":42,"success_rate":0.9,"policies":["ALL"],"last_probe":1800000000}]}`
+	poolNow := time.Now().Unix()
+	pool := fmt.Sprintf(`{"at":%d,"total":1,"nodes":[{"id":"abcdef0123456789","name":"HK-01","source":"feed","region":"HK","protocol":"vless","score":42.5,"delay_ms":42,"success_rate":0.9,"policies":["ALL"],"last_probe":%d}]}`, poolNow, poolNow)
 	if err := os.WriteFile(filepath.Join(dir, "pool.json"), []byte(pool), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +75,8 @@ func TestPolicyAPIUsesRevisionAndKeepsPoolPublic(t *testing.T) {
 	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "password") || strings.Contains(response.Body.String(), "uuid") {
 		t.Fatalf("pool response = %d %s", response.Code, response.Body.String())
 	}
-	manifest := `{"revision":"r1","at":1800000000,"expires":1800000600,"counts":{"ALL":1},"total":1,"cooling":0,"selection":[{"name":"HK-01","health":"verified","policies":["ALL"],"verified_policies":["ALL"],"candidate_policies":[],"score":40,"base":{"attempts":5,"successes":5,"success_rate":1}}],"sources":{},"source_revision":"s1"}`
+	manifestNow := time.Now().Unix()
+	manifest := fmt.Sprintf(`{"revision":"r1","at":%d,"expires":%d,"counts":{"ALL":1},"total":1,"cooling":0,"selection":[{"name":"HK-01","health":"verified","policies":["ALL"],"verified_policies":["ALL"],"candidate_policies":[],"score":40,"base":{"attempts":5,"successes":5,"success_rate":1}}],"sources":{},"source_revision":"s1"}`, manifestNow, manifestNow+600)
 	if err := os.WriteFile(filepath.Join(dir, "publication.json"), []byte(manifest), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +86,18 @@ func TestPolicyAPIUsesRevisionAndKeepsPoolPublic(t *testing.T) {
 	response = request(http.MethodGet, "/api/v1/publication", nil, true)
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"verified_policies"`) || strings.Contains(response.Body.String(), `"password"`) {
 		t.Fatalf("publication manifest response = %d %s", response.Code, response.Body.String())
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pool.json"), []byte(fmt.Sprintf(`{"at":%d,"total":0,"nodes":[]}`, manifestNow-1800)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := request(http.MethodGet, "/api/v1/pool", nil, true).Code; got != http.StatusServiceUnavailable {
+		t.Fatalf("expired pool status = %d", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "publication.json"), []byte(fmt.Sprintf(`{"revision":"old","at":%d,"expires":%d,"counts":{"ALL":1},"total":1}`, manifestNow-1800, manifestNow-1200)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := request(http.MethodGet, "/api/v1/publication", nil, true).Code; got != http.StatusServiceUnavailable {
+		t.Fatalf("expired publication status = %d", got)
 	}
 
 	runBody := []byte(`{"policy_id":"ALL"}`)

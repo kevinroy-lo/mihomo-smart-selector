@@ -446,7 +446,9 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
                     policy_expiry(row[3], policy_spec) if policy_spec else label_expiry(row[3], tag)
                     for row in eligible
                 )
-                expiry = min(expiry, max(observed_expiry, now + 600))
+                # Never keep a publication alive beyond the evidence that
+                # qualified the selected node.
+                expiry = min(expiry, observed_expiry)
         verified=[];candidate=[]
         selected_evidence=state['nodes'].get(key,{})
         selected_source=state['sources'].get(nodes[key][0],{})

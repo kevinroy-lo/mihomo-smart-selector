@@ -84,6 +84,14 @@ class Checks(unittest.TestCase):
         with self.assertRaises(ValueError):
             publish_with_policies_details(nodes,state,NOW,required=['HK'],policies=policies)
 
+    def test_publication_expiry_does_not_extend_base_evidence(self):
+        nodes=entries(RAW,'a','US');state={'nodes':{},'sources':{'a':{}}}
+        for key in nodes:
+            record(state['sources']['a'],state['nodes'].setdefault(key,{}),'base',55,NOW-1500)
+        policies=[dict(id='ALL',name='全局高可用',region='',services=[],keep=6,per_source=6,batch_size=12,enabled=True)]
+        snapshot,_=publish_with_policies_details(nodes,state,NOW,required=['ALL'],policies=policies)
+        self.assertLessEqual(snapshot['expires'],NOW+300)
+
     def test_success_rate_and_proxy_name_independent_dedupe(self):
         a=entries(json.dumps({'proxies':[dict(P[0],name='香港-01')]}),'a')
         b=entries(json.dumps({'proxies':[dict(P[0],name='香港-02')]}),'b')

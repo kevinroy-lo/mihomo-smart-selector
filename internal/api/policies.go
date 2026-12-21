@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Uddoo/mihomo-smart-selector/internal/feed"
 )
 
 type customProbeTarget struct {
@@ -543,6 +545,10 @@ func (s *Server) listPool(w http.ResponseWriter, r *http.Request) {
 	}
 	pool, err := readPublicPool()
 	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "unavailable")
+		return
+	}
+	if !feed.Fresh(pool.At, pool.At+1200, time.Now().Unix()) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
