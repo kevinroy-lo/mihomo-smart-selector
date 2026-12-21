@@ -184,6 +184,19 @@ class Checks(unittest.TestCase):
         with patch.object(worker,'_public_target_resolution',return_value=False):
             self.assertEqual(core.probe('node',key,{key:target}),0)
 
+    def test_custom_target_resolution_ignores_router_fake_ip(self):
+        from unittest.mock import patch
+        address='https://example.com/health'
+        fake=(2,1,6,'',('198.19.7.248',443))
+        private=(2,1,6,'',('192.168.3.1',443))
+        public=(2,1,6,'',('142.250.72.132',443))
+        with patch.object(worker.socket,'getaddrinfo',return_value=[fake]):
+            self.assertTrue(worker._public_target_resolution(address))
+        with patch.object(worker.socket,'getaddrinfo',return_value=[fake,private]):
+            self.assertFalse(worker._public_target_resolution(address))
+        with patch.object(worker.socket,'getaddrinfo',return_value=[fake,public]):
+            self.assertTrue(worker._public_target_resolution(address))
+
     def test_service(self):
         nodes=entries(RAW,'a');s={};st=dict(nodes={},sources={'a':s})
         for k in nodes:

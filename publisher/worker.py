@@ -8,6 +8,10 @@ from formats import parse_payload, singbox_outbound
 TARGETS={'base':('https://www.gstatic.com/generate_204',204),'youtube':('https://www.youtube.com/generate_204',204),'spotify':('https://open.spotify.com/',200),'chatgpt':('https://chatgpt.com/',200),'gemini':('https://gemini.google.com/',200),'claude':('https://claude.ai/robots.txt',200)}
 CUSTOM_TARGET_LIMIT=8
 CUSTOM_TARGET_TIMEOUT=(500,15000)
+# The router's transparent DNS may return synthetic benchmark addresses. They
+# are not the destination IP and must not make an otherwise public hostname
+# fail the SSRF guard before Mihomo resolves it through the proxy path.
+SYNTHETIC_DNS_NETWORKS=(ipaddress.ip_network('198.18.0.0/15'),)
 DEFAULT_POLICIES=[
     dict(id='ALL',name='全局高可用',region='',services=[],keep=30,per_source=15,batch_size=12,enabled=True),
     dict(id='AI',name='AI 通用',region='',services=['chatgpt','gemini','claude'],keep=15,per_source=8,batch_size=12,enabled=True),
@@ -147,11 +151,16 @@ def _public_target_resolution(address):
     addresses=[]
     for answer in answers:
         try:
-            addresses.append(ipaddress.ip_address(str(answer[4][0]).split('%',1)[0]))
+            address=ipaddress.ip_address(str(answer[4][0]).split('%',1)[0])
         except (IndexError,ValueError):
             continue
+        if any(address in network for network in SYNTHETIC_DNS_NETWORKS):
+            continue
+        addresses.append(address)
     if not addresses:
-        return None
+        # Every answer was synthetic fake-IP. Let the proxy core resolve the
+        # hostname; a synthetic answer alone is not evidence of a private host.
+        return True if answers else None
     return all(address.is_global and not address.is_private and not address.is_loopback
                and not address.is_link_local and not address.is_unspecified
                and not address.is_multicast and not address.is_reserved
