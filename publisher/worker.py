@@ -929,7 +929,12 @@ class Core:
             }
         atomic(folder/'config.yaml',core_config)
         self.p=subprocess.Popen([os.getenv('STEWARD_CORE','/lab/mihomo'),'-d',str(folder)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        for _ in range(60):
+        try:
+            ready_timeout=max(3.0,float(os.getenv('STEWARD_CORE_READY_TIMEOUT','30')))
+        except ValueError:
+            ready_timeout=30.0
+        attempts=max(60,int(ready_timeout*20))
+        for _ in range(attempts):
             if self.p.poll()!=None:break
             try:
                 loaded=self.get('proxies')['proxies']
