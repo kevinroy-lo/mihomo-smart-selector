@@ -6,6 +6,23 @@ AI=('chatgpt','gemini','claude')
 SERVICES=('youtube','spotify')+AI
 REGION_NAMES={'US':'美国','HK':'香港','JP':'日本','SG':'新加坡','TW':'台湾'}
 BUSINESS_NAMES={'AI':'AI','YOUTUBE':'YouTube','SPOTIFY':'Spotify'}
+
+
+def _business_policy_names(policy_specs, verified):
+    """Return display names for verified business policies in policy order.
+
+    Region-only policies and ALL describe pool scope, so they are intentionally
+    excluded from node names. Keep the legacy labels for the built-in policies;
+    newly created policies use their editable display name automatically.
+    """
+    names = {
+        item['id']: BUSINESS_NAMES.get(item['id'], str(item.get('name') or item['id']))
+        for item in policy_specs
+        if item.get('services') or item.get('custom_targets')
+    }
+    return [names[tag] for tag in verified if tag in names]
+
+
 # Consecutive-failure window for the source circuit breaker. Discovery probes
 # many dead candidates, so a 30-probe all-fail streak is not evidence of a
 # source outage; 60 keeps a real outage (every node dead) detectable within a
@@ -433,7 +450,7 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         counter_key = (source_class, region_name)
         sequence[counter_key] += 1
         identity_name = f'{source_class}-{region_name}-{sequence[counter_key]:02d}'
-        business_tags = [BUSINESS_NAMES[tag] for tag in ('AI', 'YOUTUBE', 'SPOTIFY') if tag in verified]
+        business_tags = _business_policy_names(policy_specs, verified)
         suffix = ' · ' + '+'.join(business_tags) if business_tags else ''
         output['name'] = identity_name + suffix
         while output['name'] in names:

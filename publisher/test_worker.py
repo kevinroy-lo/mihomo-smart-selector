@@ -42,12 +42,14 @@ class Checks(unittest.TestCase):
             dict(id='AI',name='AI 通用',region='',services=['chatgpt','gemini','claude'],keep=6,per_source=6,batch_size=12),
             dict(id='YOUTUBE',name='YouTube',region='',services=['youtube'],keep=6,per_source=6,batch_size=12),
             dict(id='SPOTIFY',name='Spotify',region='',services=['spotify'],keep=6,per_source=6,batch_size=12),
+            dict(id='X',name='X',region='',services=[],custom_targets=[dict(name='X',url='https://x.com',expected_status=200,timeout_ms=3500)],keep=6,per_source=6,batch_size=12),
         ]
+        record(state['sources']['a'],state['nodes'][keys[0]],worker._custom_target_key(policies[-1]['custom_targets'][0]),60,NOW)
         snap,selection=publish_with_policies_details(nodes,state,NOW,required=['ALL'],policies=policies)
         names=[row['output_name'] for row in selection]
         yaml_names=[row['name'] for row in yaml.safe_load(snap['openbox'])['proxies']]
         sr_names=[url.unquote(line.rsplit('#',1)[-1]) for line in base64.b64decode(snap['sr']).decode().splitlines()]
-        self.assertIn('自有-美国-01 · AI+YouTube+Spotify',names)
+        self.assertIn('自有-美国-01 · AI+YouTube+Spotify+X',names)
         self.assertIn('自有-美国-03 · YouTube',names)
         self.assertIn('自有-美国-02',names)
         self.assertEqual(yaml_names,sr_names)
