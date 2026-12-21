@@ -214,7 +214,9 @@ def main():
                 print('SKIP invalid-policy-group', flush=True)
                 return 0
             if not any(group.get('name') == group_name for group in groups):
-                template = next((group for group in groups if group.get('name') == 'Steward-香港-自动'), None)
+                template = next((group for group in groups
+                                 if group.get('name') == 'Steward-香港-自动'
+                                 or (group.get('type') == 'urltest' and group.get('mode') in ('static', 'dynamic'))), None)
                 if template:
                     managed_group = copy.deepcopy(template)
                     managed_group['id'] = 'steward-policy-' + str(policy_id).lower()
