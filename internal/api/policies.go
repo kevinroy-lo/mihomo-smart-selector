@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,15 +18,23 @@ import (
 	"time"
 )
 
+type customProbeTarget struct {
+	Name           string `json:"name"`
+	URL            string `json:"url"`
+	ExpectedStatus int    `json:"expected_status"`
+	TimeoutMS      int    `json:"timeout_ms"`
+}
+
 type probePolicy struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Region    string   `json:"region,omitempty"`
-	Services  []string `json:"services"`
-	Keep      int      `json:"keep"`
-	PerSource int      `json:"per_source"`
-	BatchSize int      `json:"batch_size"`
-	Enabled   bool     `json:"enabled"`
+	ID            string              `json:"id"`
+	Name          string              `json:"name"`
+	Region        string              `json:"region,omitempty"`
+	Services      []string            `json:"services"`
+	CustomTargets []customProbeTarget `json:"custom_targets"`
+	Keep          int                 `json:"keep"`
+	PerSource     int                 `json:"per_source"`
+	BatchSize     int                 `json:"batch_size"`
+	Enabled       bool                `json:"enabled"`
 }
 
 type policyDocument struct {
@@ -36,17 +46,24 @@ var policyIDPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_-]{0,15}$`)
 var policyServices = map[string]bool{"youtube": true, "spotify": true, "chatgpt": true, "gemini": true, "claude": true}
 var policyRegions = map[string]bool{"US": true, "HK": true, "JP": true, "SG": true, "TW": true, "KR": true, "UK": true, "DE": true, "CN": true}
 
+const (
+	maxCustomProbeTargets = 8
+	minProbeTimeoutMS     = 500
+	maxProbeTimeoutMS     = 15000
+	maxProbeURLLength     = 2048
+)
+
 func defaultPolicies() []probePolicy {
 	return []probePolicy{
-		{ID: "ALL", Name: "全局高可用", Services: []string{}, Keep: 30, PerSource: 15, BatchSize: 12, Enabled: true},
-		{ID: "AI", Name: "AI 通用", Services: []string{"chatgpt", "gemini", "claude"}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
-		{ID: "YOUTUBE", Name: "YouTube", Services: []string{"youtube"}, Keep: 10, PerSource: 5, BatchSize: 12, Enabled: true},
-		{ID: "SPOTIFY", Name: "Spotify", Services: []string{"spotify"}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
-		{ID: "US", Name: "美国", Region: "US", Services: []string{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
-		{ID: "HK", Name: "香港", Region: "HK", Services: []string{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
-		{ID: "JP", Name: "日本", Region: "JP", Services: []string{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
-		{ID: "SG", Name: "新加坡", Region: "SG", Services: []string{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
-		{ID: "TW", Name: "台湾", Region: "TW", Services: []string{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
+		{ID: "ALL", Name: "全局高可用", Services: []string{}, CustomTargets: []customProbeTarget{}, Keep: 30, PerSource: 15, BatchSize: 12, Enabled: true},
+		{ID: "AI", Name: "AI 通用", Services: []string{"chatgpt", "gemini", "claude"}, CustomTargets: []customProbeTarget{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
+		{ID: "YOUTUBE", Name: "YouTube", Services: []string{"youtube"}, CustomTargets: []customProbeTarget{}, Keep: 10, PerSource: 5, BatchSize: 12, Enabled: true},
+		{ID: "SPOTIFY", Name: "Spotify", Services: []string{"spotify"}, CustomTargets: []customProbeTarget{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
+		{ID: "US", Name: "美国", Region: "US", Services: []string{}, CustomTargets: []customProbeTarget{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
+		{ID: "HK", Name: "香港", Region: "HK", Services: []string{}, CustomTargets: []customProbeTarget{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
+		{ID: "JP", Name: "日本", Region: "JP", Services: []string{}, CustomTargets: []customProbeTarget{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
+		{ID: "SG", Name: "新加坡", Region: "SG", Services: []string{}, CustomTargets: []customProbeTarget{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
+		{ID: "TW", Name: "台湾", Region: "TW", Services: []string{}, CustomTargets: []customProbeTarget{}, Keep: 15, PerSource: 8, BatchSize: 12, Enabled: true},
 	}
 }
 
@@ -150,6 +167,44 @@ func loadPolicyDocument() (policyDocument, []byte, error) {
 	return document, raw, nil
 }
 
+func validateCustomProbeTarget(target *customProbeTarget) error {
+	target.Name = strings.TrimSpace(target.Name)
+	target.URL = strings.TrimSpace(target.URL)
+	if target.Name == "" || len([]rune(target.Name)) > 48 || strings.ContainsAny(target.Name, "\r\n	") {
+		return fmt.Errorf("自定义目标名称需为 1..48 个字符")
+	}
+	if target.URL == "" || len(target.URL) > maxProbeURLLength {
+		return fmt.Errorf("自定义目标 URL 无效")
+	}
+	parsed, err := url.Parse(target.URL)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
+		return fmt.Errorf("自定义目标只支持公网 HTTPS URL")
+	}
+	if parsed.Port() != "" && parsed.Port() != "443" {
+		return fmt.Errorf("自定义目标端口必须为 443")
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".lan") || strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".home.arpa") {
+		return fmt.Errorf("自定义目标必须使用公网主机名")
+	}
+	if ip := net.ParseIP(host); ip != nil && (!ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast()) {
+		return fmt.Errorf("自定义目标不能指向内网地址")
+	}
+	if target.ExpectedStatus == 0 {
+		target.ExpectedStatus = http.StatusOK
+	}
+	if target.ExpectedStatus < 100 || target.ExpectedStatus > 599 {
+		return fmt.Errorf("自定义目标期望状态码需为 100..599")
+	}
+	if target.TimeoutMS == 0 {
+		target.TimeoutMS = 3500
+	}
+	if target.TimeoutMS < minProbeTimeoutMS || target.TimeoutMS > maxProbeTimeoutMS {
+		return fmt.Errorf("自定义目标超时需为 %d..%d 毫秒", minProbeTimeoutMS, maxProbeTimeoutMS)
+	}
+	return nil
+}
+
 func validatePolicies(policies []probePolicy) error {
 	if len(policies) < 1 || len(policies) > 16 {
 		return fmt.Errorf("策略数量必须在 1..16")
@@ -200,6 +255,27 @@ func validatePolicies(policies []probePolicy) error {
 		if p.Services == nil {
 			p.Services = []string{}
 		}
+		if len(p.CustomTargets) > maxCustomProbeTargets {
+			return fmt.Errorf("策略 %s 最多配置 %d 个自定义测试目标", p.ID, maxCustomProbeTargets)
+		}
+		seenTargets := map[string]bool{}
+		seenTargetNames := map[string]bool{}
+		cleanTargets := make([]customProbeTarget, 0, len(p.CustomTargets))
+		for i := range p.CustomTargets {
+			target := p.CustomTargets[i]
+			if err := validateCustomProbeTarget(&target); err != nil {
+				return fmt.Errorf("策略 %s 的第 %d 个自定义目标无效：%w", p.ID, i+1, err)
+			}
+			nameKey := strings.ToLower(target.Name)
+			targetKey := target.URL + "\x00" + fmt.Sprint(target.ExpectedStatus) + "\x00" + fmt.Sprint(target.TimeoutMS)
+			if seenTargets[targetKey] || seenTargetNames[nameKey] {
+				return fmt.Errorf("策略 %s 的自定义测试目标重复", p.ID)
+			}
+			seenTargets[targetKey] = true
+			seenTargetNames[nameKey] = true
+			cleanTargets = append(cleanTargets, target)
+		}
+		p.CustomTargets = cleanTargets
 	}
 	if !hasAll {
 		return fmt.Errorf("必须保留 ALL 全局高可用策略")

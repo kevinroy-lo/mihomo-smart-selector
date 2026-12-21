@@ -93,3 +93,27 @@ func TestPolicyAPIUsesRevisionAndKeepsPoolPublic(t *testing.T) {
 		t.Fatalf("run request was not persisted: %v", err)
 	}
 }
+
+func TestCustomProbeTargetValidation(t *testing.T) {
+	valid := customProbeTarget{Name: "健康检查", URL: "https://example.com/health"}
+	if err := validateCustomProbeTarget(&valid); err != nil {
+		t.Fatalf("valid custom target rejected: %v", err)
+	}
+	if valid.ExpectedStatus != http.StatusOK || valid.TimeoutMS != 3500 {
+		t.Fatalf("custom target defaults = %+v", valid)
+	}
+	invalid := []customProbeTarget{
+		{Name: "HTTP", URL: "http://example.com/health", ExpectedStatus: 200, TimeoutMS: 1000},
+		{Name: "Private", URL: "https://127.0.0.1/health", ExpectedStatus: 200, TimeoutMS: 1000},
+		{Name: "Port", URL: "https://example.com:8443/health", ExpectedStatus: 200, TimeoutMS: 1000},
+		{Name: "Credentials", URL: "https://user@example.com/health", ExpectedStatus: 200, TimeoutMS: 1000},
+		{Name: "Fragment", URL: "https://example.com/health#fragment", ExpectedStatus: 200, TimeoutMS: 1000},
+		{Name: "Status", URL: "https://example.com/health", ExpectedStatus: 600, TimeoutMS: 1000},
+		{Name: "Timeout", URL: "https://example.com/health", ExpectedStatus: 200, TimeoutMS: 499},
+	}
+	for _, target := range invalid {
+		if err := validateCustomProbeTarget(&target); err == nil {
+			t.Errorf("invalid custom target accepted: %+v", target)
+		}
+	}
+}

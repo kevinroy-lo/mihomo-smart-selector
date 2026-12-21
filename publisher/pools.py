@@ -22,6 +22,12 @@ def proxy_ident(proxy):
     value.pop('name',None)
     return ident(value)
 
+
+def custom_target_key(target):
+    """Keep custom target evidence keys identical to the worker scheduler."""
+    material=[str(target['url']),int(target['expected_status']),int(target['timeout_ms'])]
+    return 'custom:'+hashlib.sha256(json.dumps(material,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()[:24]
+
 def normalize(p):
     kind=p['type']
     host=p['server']
@@ -104,7 +110,9 @@ def record(source,e,service,ms,now):
         metric['consecutive_failures']=int(metric.get('consecutive_failures',0))+1
     if service=='base':
         if ms<=0 or not current_base(source,e,now):
-            for k in SERVICES:e.pop(k,None)
+            for k in list(e):
+                if k in SERVICES or str(k).startswith('custom:'):
+                    e.pop(k,None)
         source['generation']=generation(source)
         e.setdefault('base',{})['generation']=source['generation']
     elif source.get('level') or not current_base(source,e,now):
@@ -179,7 +187,22 @@ def _rank_for(evidence):
 def label_expiry(e,label):
     if label=='AI':return min(e[k]['at'] for k in AI if e.get(k,{}).get('at'))+3600
     if label in [k.upper() for k in SERVICES]:return e.get(label.lower(),{}).get('at',0)+3600
+    if str(label).startswith('custom:'):return e.get(label,{}).get('at',0)+3600
     return e.get('base',{}).get('at',0)+1800
+
+
+def policy_expiry(e, policy):
+    """Use the least fresh evidence required by a policy as its expiry."""
+    expiries=[e.get('base',{}).get('at',0)+1800]
+    for service in policy.get('services') or []:
+        at=e.get(str(service).lower(),{}).get('at',0)
+        if at:expiries.append(at+3600)
+    for target in policy.get('custom_targets') or []:
+        if not isinstance(target,dict) or not {'url','expected_status','timeout_ms'} <= set(target):
+            continue
+        at=e.get(custom_target_key(target),{}).get('at',0)
+        if at:expiries.append(at+3600)
+    return min(expiries)
 
 
 def health_summary(e,service='base'):
@@ -263,7 +286,12 @@ def policy_matches(policy, region, evidence, now, source=None):
     elif not valid(evidence,'base',now):
         return False
     services = tuple(str(item).lower() for item in policy.get('services') or ())
-    return all(valid(evidence, service, now) for service in services)
+    custom_targets = tuple(
+        custom_target_key(target)
+        for target in policy.get('custom_targets') or []
+        if isinstance(target,dict) and {'url','expected_status','timeout_ms'} <= set(target)
+    )
+    return all(valid(evidence, service, now) for service in (*services,*custom_targets))
 
 
 def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6, policies=None):
@@ -285,6 +313,7 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
                 'per_source': max(1, int(item.get('per_source') or 1)),
                 'region': str(item.get('region') or '').upper(),
                 'services': [str(service).lower() for service in item.get('services') or []],
+                'custom_targets': [dict(target) for target in item.get('custom_targets') or []],
             })
         required_labels = tuple(str(item).upper() for item in required if item)
         if not required_labels:
@@ -373,7 +402,11 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         for tag in tags:
             eligible = [row for row in rec['rows'] if (tag in row[5] if policy_specs else tag in row[4])]
             if eligible:
-                observed_expiry = max(label_expiry(row[3], tag) for row in eligible)
+                policy_spec = next((item for item in policy_specs if item['id']==tag),None)
+                observed_expiry = max(
+                    policy_expiry(row[3], policy_spec) if policy_spec else label_expiry(row[3], tag)
+                    for row in eligible
+                )
                 expiry = min(expiry, max(observed_expiry, now + 600))
         verified=[];candidate=[]
         selected_evidence=state['nodes'].get(key,{})

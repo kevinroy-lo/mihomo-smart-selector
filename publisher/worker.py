@@ -1,4 +1,4 @@
-import os, time, json, secrets, tempfile, subprocess, fcntl, urllib.request as u, urllib.parse as url, yaml
+import os, time, json, secrets, tempfile, subprocess, fcntl, hashlib, ipaddress, socket, urllib.request as u, urllib.parse as url, yaml
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -6,6 +6,8 @@ from pools import SERVICES, normalize, ident, proxy_ident, publish, publish_with
 import re, http.cookiejar
 from formats import parse_payload, singbox_outbound
 TARGETS={'base':('https://www.gstatic.com/generate_204',204),'youtube':('https://www.youtube.com/generate_204',204),'spotify':('https://open.spotify.com/',200),'chatgpt':('https://chatgpt.com/',200),'gemini':('https://gemini.google.com/',200),'claude':('https://claude.ai/robots.txt',200)}
+CUSTOM_TARGET_LIMIT=8
+CUSTOM_TARGET_TIMEOUT=(500,15000)
 DEFAULT_POLICIES=[
     dict(id='ALL',name='全局高可用',region='',services=[],keep=30,per_source=15,batch_size=12,enabled=True),
     dict(id='AI',name='AI 通用',region='',services=['chatgpt','gemini','claude'],keep=15,per_source=8,batch_size=12,enabled=True),
@@ -70,7 +72,104 @@ POLICY_REGIONS={'','US','HK','JP','SG','TW','KR','UK','DE','CN'}
 
 
 def _default_policies():
-    return [dict(item,services=list(item['services'])) for item in DEFAULT_POLICIES]
+    return [dict(item,services=list(item['services']),custom_targets=list(item.get('custom_targets') or [])) for item in DEFAULT_POLICIES]
+
+
+def _custom_target_key(target):
+    """Stable evidence key for one public HTTPS probe target."""
+    material=[str(target['url']),int(target['expected_status']),int(target['timeout_ms'])]
+    return 'custom:'+hashlib.sha256(json.dumps(material,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()[:24]
+
+
+def _validate_custom_target(value):
+    if not isinstance(value,dict) or set(value)-{'name','url','expected_status','timeout_ms'}:
+        return None
+    name=str(value.get('name') or '').strip()
+    address=str(value.get('url') or '').strip()
+    status=value.get('expected_status',200)
+    timeout=value.get('timeout_ms',3500)
+    if not name or len(name)>48 or any(char in name for char in '\r\n\t'):
+        return None
+    if not address or len(address)>2048:
+        return None
+    try:
+        parsed=url.urlsplit(address)
+        if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.fragment:
+            return None
+        if parsed.port not in (None,443):
+            return None
+        host=parsed.hostname.lower()
+        if host in ('localhost',) or any(host.endswith(suffix) for suffix in ('.local','.lan','.internal','.home.arpa')):
+            return None
+        try:
+            ip=ipaddress.ip_address(host)
+        except ValueError:
+            ip=None
+        if ip is not None and (not ip.is_global or ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast):
+            return None
+    except ValueError:
+        return None
+    if type(status) is not int or not 100<=status<=599:
+        return None
+    if type(timeout) is not int or not CUSTOM_TARGET_TIMEOUT[0]<=timeout<=CUSTOM_TARGET_TIMEOUT[1]:
+        return None
+    return dict(name=name,url=address,expected_status=status,timeout_ms=timeout)
+
+
+def _custom_target_specs(policies):
+    specs={}
+    for policy in policies or []:
+        for raw in policy.get('custom_targets') or []:
+            target=_validate_custom_target(raw)
+            if target:
+                specs[_custom_target_key(target)]=target
+    return specs
+
+
+def _public_target_resolution(address):
+    """Return True for public DNS answers, False for private answers, None when DNS is temporarily unavailable."""
+    parsed=url.urlsplit(address)
+    host=parsed.hostname
+    if not host:
+        return False
+    try:
+        literal=ipaddress.ip_address(host)
+    except ValueError:
+        literal=None
+    if literal is not None:
+        return bool(literal.is_global and not literal.is_private and not literal.is_loopback
+                    and not literal.is_link_local and not literal.is_unspecified
+                    and not literal.is_multicast and not literal.is_reserved)
+    try:
+        answers=socket.getaddrinfo(host,443,socket.AF_UNSPEC,socket.SOCK_STREAM)
+    except socket.gaierror:
+        return None
+    addresses=[]
+    for answer in answers:
+        try:
+            addresses.append(ipaddress.ip_address(str(answer[4][0]).split('%',1)[0]))
+        except (IndexError,ValueError):
+            continue
+    if not addresses:
+        return None
+    return all(address.is_global and not address.is_private and not address.is_loopback
+               and not address.is_link_local and not address.is_unspecified
+               and not address.is_multicast and not address.is_reserved
+               for address in addresses)
+
+
+def _policy_target_keys(policy):
+    targets=[]
+    for service in policy.get('services') or []:
+        if service not in targets:
+            targets.append(service)
+    for raw in policy.get('custom_targets') or []:
+        target=_validate_custom_target(raw)
+        if target:
+            key=_custom_target_key(target)
+            if key not in targets:
+                targets.append(key)
+    return targets
 
 
 def load_policies(folder):
@@ -92,7 +191,7 @@ def load_policies(folder):
     items=raw['policies']
     if not 1<=len(items)<=16:
         return None
-    allowed={'id','name','region','services','keep','per_source','batch_size','enabled'}
+    allowed={'id','name','region','services','custom_targets','keep','per_source','batch_size','enabled'}
     rows=[];seen=set();has_all=False
     for item in items:
         if not isinstance(item,dict) or set(item)-allowed:
@@ -119,10 +218,23 @@ def load_policies(folder):
         clean=[]
         for service in services:
             service=str(service).strip().lower()
-            if service not in TARGETS or service in clean:
+            if service not in SERVICES or service in clean:
                 return None
             clean.append(service)
+        custom_targets=item.get('custom_targets',[])
+        if not isinstance(custom_targets,list) or len(custom_targets)>CUSTOM_TARGET_LIMIT:
+            return None
+        clean_targets=[];target_keys=set();target_names=set()
+        for raw_target in custom_targets:
+            target=_validate_custom_target(raw_target)
+            if target is None:
+                return None
+            target_key=_custom_target_key(target);name_key=str(target['name']).casefold()
+            if target_key in target_keys or name_key in target_names:
+                return None
+            target_keys.add(target_key);target_names.add(name_key);clean_targets.append(target)
         row=dict(id=pid,name=name,region=region,services=clean,
+                 custom_targets=clean_targets,
                  keep=values['keep'],per_source=values['per_source'],
                  batch_size=values['batch_size'],enabled=enabled)
         rows.append(row);seen.add(pid)
@@ -138,7 +250,7 @@ def load_policies(folder):
 def policy_due_jobs(nodes,state,now,policy,budget=None):
     """Build one explicit manual batch under the shared per-tick probe budget."""
     region=policy.get('region','')
-    services=tuple(policy.get('services') or ())
+    targets=tuple(_policy_target_keys(policy))
     candidates=[]
     for key,(sid,_proxy,node_region) in nodes.items():
         if region and str(node_region or '').upper()!=region: continue
@@ -154,9 +266,9 @@ def policy_due_jobs(nodes,state,now,policy,budget=None):
             last_at=int((evidence.get('base',{}) or {}).get('at',0) or 0)
             candidates.append((0,last_at,key,'base'))
             continue
-        if services:
-            for service in services:
-                candidates.append((1,evidence.get(service,{}).get('at',0),key,service))
+        if targets:
+            for target in targets:
+                candidates.append((1,evidence.get(target,{}).get('at',0),key,target))
         else:
             candidates.append((1,evidence.get('base',{}).get('at',0),key,'base'))
     candidates.sort(key=lambda row:(row[0],row[1],row[2],row[3]))
@@ -482,7 +594,7 @@ def catalog(cfg,state,now,get=fetch):
     state['nodes']={k:v for k,v in state['nodes'].items() if k in live}
     return live
 
-def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False):
+def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False,probe_targets=None,target_regions=None):
     # Persist each source's turn so even a single slot per round makes progress.
     # Service probes are expensive; only rank-selected base-healthy nodes get
     # them. Discovery resumes only while the shortlist is not full.
@@ -570,6 +682,12 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False):
             if not s.get('level'):
                 for svc in SERVICES:
                     if due(e,svc,now):tests.setdefault(sid,[]).append((e.get(svc,{}).get('at',0),k,svc))
+                for target in (probe_targets or {}):
+                    allowed_regions=(target_regions or {}).get(target,set())
+                    node_region=str(region or '').upper()
+                    if allowed_regions and '' not in allowed_regions and node_region not in allowed_regions:
+                        continue
+                    if due(e,target,now):tests.setdefault(sid,[]).append((e.get(target,{}).get('at',0),k,target))
         else:
             # A cooling source is already past its normal retry gate when it
             # reaches this branch. Its old base row commonly has fail > 0,
@@ -749,11 +867,22 @@ class Core:
             except (OSError,KeyError,ValueError):pass
             time.sleep(.05)
         self.close();raise RuntimeError('probe core unavailable')
-    def get(self,path):
-        with op.open(u.Request(self.base+path,headers={'Authorization':'Bearer '+self.secret}),timeout=6) as r:return json.load(r)
-    def probe(self,k,service):
-        addr,status=TARGETS[service];qs=url.urlencode(dict(url=addr,timeout=3500,expected=status,priority='background'))
-        try:return int(self.get('proxies/'+k+'/delay?'+qs)['delay'])
+    def get(self,path,timeout=6.0):
+        with op.open(u.Request(self.base+path,headers={'Authorization':'Bearer '+self.secret}),timeout=timeout) as r:return json.load(r)
+    def probe(self,k,target,custom_specs=None):
+        spec=(custom_specs or {}).get(target)
+        if spec is None:
+            addr,status=TARGETS[target];timeout=3500
+        else:
+            addr,status,timeout=spec['url'],spec['expected_status'],spec['timeout_ms']
+            public=_public_target_resolution(addr)
+            if public is False:
+                return 0
+            if public is None:
+                return None
+        qs=url.urlencode(dict(url=addr,timeout=timeout,expected=status,priority='background'))
+        request_timeout=6 if spec is None else timeout/1000+2
+        try:return int(self.get('proxies/'+k+'/delay?'+qs,timeout=request_timeout)['delay'])
         except u.HTTPError as ex:return 0 if ex.code in (503,504) else None
         except (OSError,ValueError,KeyError):return None
     def close(self):
@@ -790,7 +919,7 @@ def read_run_request(folder):
         return None
 
 
-def apply_jobs(nodes,state,now,jobs,engine,workers):
+def apply_jobs(nodes,state,now,jobs,engine,workers,custom_specs=None):
     if not jobs: return 0
     with tempfile.TemporaryDirectory() as d:
         keys=sorted(set(k for k,_ in jobs if k in nodes))
@@ -798,8 +927,10 @@ def apply_jobs(nodes,state,now,jobs,engine,workers):
         core=engine(Path(d),[probe_proxy(nodes[k][1],k) for k in keys])
         try:
             def probe(job):
-                k,service=job
-                return job,core.probe(k,service)
+                k,target=job
+                if custom_specs:
+                    return job,core.probe(k,target,custom_specs)
+                return job,core.probe(k,target)
             if workers>1:
                 with ThreadPoolExecutor(max_workers=workers) as pool:
                     probed=list(pool.map(probe,jobs))
@@ -815,7 +946,7 @@ def apply_jobs(nodes,state,now,jobs,engine,workers):
         finally: core.close()
 
 
-def refresh_batch(folder, nodes, state, now, policies, engine, workers, budget):
+def refresh_batch(folder, nodes, state, now, policies, engine, workers, budget, custom_specs=None):
     # Keep the handoff lock until the probe core is closed. The API uses the
     # same non-blocking lock, so a stale-looking batch cannot overlap a live
     # batch whose status write has not caught up yet.
@@ -837,7 +968,7 @@ def refresh_batch(folder, nodes, state, now, policies, engine, workers, budget):
                     jobs=jobs,started_at=started,finished_at=0)
         request_path.unlink(missing_ok=True)
         try:
-            completed=apply_jobs(nodes,state,now,jobs,engine,workers)
+            completed=apply_jobs(nodes,state,now,jobs,engine,workers,custom_specs)
             write_batch(folder,'completed',policy_id=policy_id,total=len(jobs),completed=completed,
                         jobs=jobs,started_at=started,finished_at=int(time.time()))
         except Exception as exc:
@@ -858,11 +989,18 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
     # consume requests, probe nodes, or replace the last known-good publication.
     if policies is None:return None
     nodes=catalog(cfg,state,now,get)
+    custom_specs=_custom_target_specs(policies)
+    target_regions={}
+    for policy in policies:
+        scope=str(policy.get('region') or '').upper()
+        for target in _policy_target_keys(policy):
+            target_regions.setdefault(target,set()).add(scope)
     required_policies = [str(item).upper() for item in cfg.get('required', ['ALL']) if item]
     hard_regions = {"US","HK","JP","SG","TW"}.issubset(set(required_policies))
-    used=refresh_batch(folder,nodes,state,now,policies,engine,workers,budget)
-    jobs=schedule(nodes,state,now,budget=max(0,budget-used),limit=90,hard_regions=hard_regions)
-    if jobs: apply_jobs(nodes,state,now,jobs,engine,workers)
+    used=refresh_batch(folder,nodes,state,now,policies,engine,workers,budget,custom_specs)
+    jobs=schedule(nodes,state,now,budget=max(0,budget-used),limit=90,hard_regions=hard_regions,
+                  probe_targets=custom_specs,target_regions=target_regions)
+    if jobs: apply_jobs(nodes,state,now,jobs,engine,workers,custom_specs)
     atomic(file,state)
     if cfg.get('_revision'):
         rows={}

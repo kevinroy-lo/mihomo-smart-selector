@@ -31,11 +31,19 @@ export type FeedSummary = {
   counts: Record<string, number>
 }
 
+export type CustomProbeTarget = {
+  name: string
+  url: string
+  expected_status: number
+  timeout_ms: number
+}
+
 export type Policy = {
   id: string
   name: string
   region?: string
   services: string[]
+  custom_targets: CustomProbeTarget[]
   keep: number
   per_source: number
   batch_size: number
@@ -94,6 +102,7 @@ export const initialPolicy = (): PolicyDraft => ({
   name: '',
   region: '',
   services: [],
+  custom_targets: [],
   keep: 6,
   per_source: 6,
   batch_size: 12,

@@ -132,6 +132,58 @@ class Checks(unittest.TestCase):
             parsed=worker._openbox_subscription_nodes(client,'http://openbox',{'name':'source','urls':['https://source.example/sub']})
         self.assertEqual(preview_call.call_count,2)
         self.assertEqual(parsed[0]['name'],'香港-01')
+    def test_custom_targets_validate_schedule_and_gate_publication(self):
+        target=dict(name='公司健康检查',url='https://example.com/health',expected_status=204,timeout_ms=1200)
+        self.assertEqual(worker._validate_custom_target(target),target)
+        for invalid in (
+            dict(target,url='http://example.com/health'),
+            dict(target,url='https://127.0.0.1/health'),
+            dict(target,url='https://example.com:8443/health'),
+            dict(target,url='https://user@example.com/health'),
+            dict(target,url='https://example.com/health#fragment'),
+            dict(target,expected_status=600),
+            dict(target,timeout_ms=499),
+        ):
+            self.assertIsNone(worker._validate_custom_target(invalid),invalid)
+        with tempfile.TemporaryDirectory() as d:
+            folder=Path(d);managed=folder/'managed';managed.mkdir()
+            policies=[dict(id='ALL',name='全局高可用',region='',services=[],custom_targets=[target],keep=6,per_source=6,batch_size=12,enabled=True)]
+            (managed/'policies.json').write_text(json.dumps({'policies':policies},ensure_ascii=False))
+            loaded=load_policies(folder)
+            self.assertEqual(loaded[0]['custom_targets'],[target])
+        nodes=entries(RAW,'a','US');state={'nodes':{},'sources':{'a':{}}}
+        for key in nodes:
+            record(state['sources']['a'],state['nodes'].setdefault(key,{}),'base',55,NOW)
+        target_key=worker._custom_target_key(target)
+        policy=policies[0]
+        jobs,total=worker.policy_due_jobs(nodes,state,NOW,policy,budget=12)
+        self.assertEqual(total,3)
+        self.assertEqual(set(jobs),{(key,target_key) for key in nodes})
+        for key in nodes:
+            record(state['sources']['a'],state['nodes'][key],target_key,60,NOW)
+        snap,selection=publish_with_policies_details(nodes,state,NOW,required=['ALL'],policies=policies)
+        self.assertEqual(snap['counts']['ALL'],3)
+        self.assertTrue(all('ALL' in row['verified_policies'] for row in selection))
+        for key in nodes:
+            state['nodes'][key].pop(target_key)
+        with self.assertRaises(ValueError):
+            publish_with_policies_details(nodes,state,NOW,required=['ALL'],policies=policies)
+
+    def test_custom_target_probe_uses_expected_status_and_timeout(self):
+        target=dict(name='公司健康检查',url='https://example.com/health',expected_status=204,timeout_ms=1200)
+        key=worker._custom_target_key(target)
+        core=worker.Core.__new__(worker.Core)
+        from unittest.mock import patch
+        with patch.object(worker,'_public_target_resolution',return_value=True):
+            with patch.object(worker.Core,'get',return_value={'delay':123}) as get:
+                self.assertEqual(core.probe('node',key,{key:target}),123)
+            query=get.call_args.args[0]
+            self.assertIn('timeout=1200',query)
+            self.assertIn('expected=204',query)
+            self.assertEqual(get.call_args.kwargs['timeout'],3.2)
+        with patch.object(worker,'_public_target_resolution',return_value=False):
+            self.assertEqual(core.probe('node',key,{key:target}),0)
+
     def test_service(self):
         nodes=entries(RAW,'a');s={};st=dict(nodes={},sources={'a':s})
         for k in nodes:

@@ -8,6 +8,18 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Allow Node Steward probe policies to include up to eight custom public HTTPS health targets, with configurable expected status codes and 500–15000 ms timeouts. Custom target evidence participates in scheduling, policy eligibility, publication expiry and manual batches.
+
+### Security
+
+- Restrict custom probe targets to HTTPS on port 443 without credentials or fragments, reject local/private literal addresses, and re-check DNS answers before probing so private or non-public destinations do not enter the probe core.
+
+### Tests
+
+- Cover custom target validation, probe query construction, evidence scheduling and publication gating.
+
 ## [v0.6.4] - 2026-12-04
 
 ### Added

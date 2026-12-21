@@ -61,6 +61,8 @@ const {
   addPolicy,
   closePolicy,
   removePolicy,
+  addCustomTarget,
+  removeCustomTarget,
   savePolicyDraft,
   runPolicy,
   copyLink,
@@ -104,6 +106,7 @@ function newPolicy() {
   policyDraft.name = ''
   policyDraft.region = ''
   policyDraft.services = []
+  policyDraft.custom_targets = []
   policyDraft.keep = 6
   policyDraft.per_source = 6
   policyDraft.batch_size = 12
@@ -444,7 +447,16 @@ function runSelectedPolicy(id: string) {
               v-for="service in policy.services"
               :key="service"
               >{{ service }}</span
-            ><span v-if="!policy.region && !policy.services.length">全局候选</span></div
+            ><span
+              v-for="target in policy.custom_targets || []"
+              :key="`custom-${target.name}`"
+              >{{ target.name || '自定义目标' }}</span
+            ><span
+              v-if="
+                !policy.region && !policy.services.length && !(policy.custom_targets || []).length
+              "
+              >全局候选</span
+            ></div
           ><dl
             ><div
               ><dt>保留</dt><dd>{{ policy.keep }} 个</dd></div
@@ -755,6 +767,66 @@ function runSelectedPolicy(id: string) {
                   :size="13"
                 />{{ label }}</button
               ></div
+            ></fieldset
+          ><fieldset class="custom-target-fieldset"
+            ><legend
+              >自定义 HTTPS 目标 <small>（可选，最多 8 个）</small
+              ><button
+                type="button"
+                class="add-target-button"
+                :disabled="(policyDraft.custom_targets || []).length >= 8"
+                @click="addCustomTarget"
+                ><Plus :size="13" />添加目标</button
+              ></legend
+            ><div
+              v-if="policyDraft.custom_targets.length"
+              class="custom-target-list"
+              ><div
+                v-for="(target, index) in policyDraft.custom_targets"
+                :key="index"
+                class="custom-target-row"
+                ><div class="form-grid"
+                  ><label
+                    >目标名称<input
+                      v-model="target.name"
+                      maxlength="48"
+                      placeholder="例如，公司 API" /></label
+                  ><label
+                    >HTTPS URL<input
+                      v-model="target.url"
+                      type="url"
+                      inputmode="url"
+                      maxlength="2048"
+                      placeholder="https://example.com/health" /></label></div
+                ><div class="form-grid three"
+                  ><label
+                    >期望状态码<input
+                      v-model.number="target.expected_status"
+                      type="number"
+                      min="100"
+                      max="599" /></label
+                  ><label
+                    >超时（毫秒）<input
+                      v-model.number="target.timeout_ms"
+                      type="number"
+                      min="500"
+                      max="15000"
+                      step="100" /></label
+                  ><button
+                    type="button"
+                    class="remove-target-button"
+                    @click="removeCustomTarget(index)"
+                    ><Trash2 :size="14" />移除</button
+                  ></div
+                ></div
+              ></div
+            ><p
+              v-else
+              class="drawer-help custom-target-empty"
+              >可填写你实际关心的公网 HTTPS 健康检查地址。保存后会和固定服务一起参与节点筛选。</p
+            ><p class="drawer-help"
+              >只允许公网 HTTPS 地址；禁止内网地址、账号信息和非 443 端口。状态码默认
+              200，超时范围为 500–15000 毫秒。</p
             ></fieldset
           ><div class="form-grid three"
             ><label

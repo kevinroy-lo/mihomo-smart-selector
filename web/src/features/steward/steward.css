@@ -789,6 +789,53 @@
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 9%, var(--surface));
 }
+.custom-target-fieldset {
+  gap: 10px !important;
+  padding-top: 2px !important;
+}
+.custom-target-fieldset legend {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.custom-target-fieldset legend small {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.add-target-button {
+  min-height: 31px !important;
+  margin-left: auto;
+  padding-inline: 8px !important;
+  color: var(--accent) !important;
+  font-size: 12px !important;
+}
+.custom-target-list {
+  display: grid;
+  gap: 10px;
+}
+.custom-target-row {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+.custom-target-row .form-grid {
+  gap: 10px;
+}
+.custom-target-row .form-grid.three {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+}
+.remove-target-button {
+  min-height: 40px !important;
+  color: var(--red) !important;
+}
+.custom-target-empty {
+  padding: 8px 0 0;
+}
 .switch-line {
   display: flex !important;
   align-items: center;

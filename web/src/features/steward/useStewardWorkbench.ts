@@ -217,13 +217,34 @@ export function useStewardWorkbench() {
     }
   }
   function openPolicy(policy?: Policy) {
-    const next = policy ? { ...policy, services: [...policy.services] } : initialPolicy()
+    const next = policy
+      ? {
+          ...policy,
+          services: [...(policy.services || [])],
+          custom_targets: [...(policy.custom_targets || [])].map((target) => ({ ...target })),
+        }
+      : initialPolicy()
     Object.assign(policyDraft, next)
     editingPolicyId.value = policy?.id || ''
     policyDrawer.value = true
   }
   function addPolicy() {
     openPolicy()
+  }
+  function addCustomTarget() {
+    if (policyDraft.custom_targets.length >= 8) {
+      fault.value = '每条策略最多配置 8 个自定义测试目标。'
+      return
+    }
+    policyDraft.custom_targets.push({
+      name: '',
+      url: '',
+      expected_status: 200,
+      timeout_ms: 3500,
+    })
+  }
+  function removeCustomTarget(index: number) {
+    policyDraft.custom_targets.splice(index, 1)
   }
   function policyDraftDirty() {
     if (!policyDrawer.value) return false
@@ -233,6 +254,7 @@ export function useStewardWorkbench() {
         policyDraft.name.trim() ||
         policyDraft.region ||
         policyDraft.services.length ||
+        policyDraft.custom_targets.length ||
         policyDraft.keep !== 6 ||
         policyDraft.per_source !== 6 ||
         policyDraft.batch_size !== 12 ||
@@ -249,7 +271,8 @@ export function useStewardWorkbench() {
       policyDraft.per_source !== original.per_source ||
       policyDraft.batch_size !== original.batch_size ||
       policyDraft.enabled !== original.enabled ||
-      policyDraft.services.join('\0') !== original.services.join('\0')
+      policyDraft.services.join('\0') !== original.services.join('\0') ||
+      JSON.stringify(policyDraft.custom_targets) !== JSON.stringify(original.custom_targets || [])
     )
   }
   async function closePolicy(force = false) {
@@ -273,7 +296,8 @@ export function useStewardWorkbench() {
     const board = policyBoard.value
     const candidate = (nextPolicies || board.policies).map((item) => ({
       ...item,
-      services: [...item.services],
+      services: [...(item.services || [])],
+      custom_targets: [...(item.custom_targets || [])].map((target) => ({ ...target })),
     }))
     saving.value = true
     fault.value = ''
@@ -309,6 +333,12 @@ export function useStewardWorkbench() {
       name: policyDraft.name.trim(),
       region: policyDraft.region || '',
       services: [...policyDraft.services],
+      custom_targets: policyDraft.custom_targets.map((target) => ({
+        name: target.name.trim(),
+        url: target.url.trim(),
+        expected_status: Number(target.expected_status),
+        timeout_ms: Number(target.timeout_ms),
+      })),
       keep: Number(policyDraft.keep),
       per_source: Number(policyDraft.per_source),
       batch_size: Number(policyDraft.batch_size),
@@ -336,6 +366,45 @@ export function useStewardWorkbench() {
       fault.value = '请填写有效的保留数、单源上限和每批测试数。'
       return
     }
+    if (item.custom_targets.length > 8) {
+      fault.value = '每条策略最多配置 8 个自定义测试目标。'
+      return
+    }
+    const targetNames = new Set<string>()
+    for (const target of item.custom_targets) {
+      let parsed: URL
+      try {
+        parsed = new URL(target.url)
+      } catch {
+        fault.value = `自定义目标「${target.name || '未命名'}」的 URL 无效。`
+        return
+      }
+      if (
+        !target.name ||
+        target.name.length > 48 ||
+        /[\r\n\t]/.test(target.name) ||
+        parsed.protocol !== 'https:' ||
+        !!parsed.username ||
+        !!parsed.hash ||
+        (parsed.port !== '' && parsed.port !== '443') ||
+        !parsed.hostname ||
+        target.expected_status < 100 ||
+        target.expected_status > 599 ||
+        !Number.isInteger(target.expected_status) ||
+        target.timeout_ms < 500 ||
+        target.timeout_ms > 15000 ||
+        !Number.isInteger(target.timeout_ms)
+      ) {
+        fault.value = `请检查自定义目标「${target.name || '未命名'}」：需要公网 HTTPS、有效状态码和 500–15000 毫秒超时。`
+        return
+      }
+      const nameKey = target.name.toLocaleLowerCase()
+      if (targetNames.has(nameKey)) {
+        fault.value = '自定义测试目标名称不能重复。'
+        return
+      }
+      targetNames.add(nameKey)
+    }
     if (
       policyBoard.value.policies.some(
         (policy) => policy.id === item.id && policy.id !== editingPolicyId.value,
@@ -345,7 +414,13 @@ export function useStewardWorkbench() {
       return
     }
     const next = policyBoard.value.policies.map((policy) =>
-      policy.id === editingPolicyId.value ? item : { ...policy, services: [...policy.services] },
+      policy.id === editingPolicyId.value
+        ? item
+        : {
+            ...policy,
+            services: [...(policy.services || [])],
+            custom_targets: [...(policy.custom_targets || [])].map((target) => ({ ...target })),
+          },
     )
     if (!editingPolicyId.value) next.push(item)
     if (await savePolicies(next)) selectedPolicy.value = item.id
@@ -460,6 +535,8 @@ export function useStewardWorkbench() {
     settleConfirmation,
     openPolicy,
     addPolicy,
+    addCustomTarget,
+    removeCustomTarget,
     closePolicy,
     removePolicy,
     savePolicyDraft,
