@@ -39,26 +39,20 @@ def atomic(file,obj):
 
 
 def publication_policy_groups(policies):
-    """Stable client group names keyed by policy ID."""
+    """Map policy IDs to the current Open-Box group names."""
     regions = {'US': '美国', 'HK': '香港', 'JP': '日本', 'SG': '新加坡', 'TW': '台湾'}
+    builtins = {
+        'ALL': '所有-自动', 'AI': 'AI-通用', 'YOUTUBE': 'YouTube-自动',
+        'SPOTIFY': 'Spotify-自动', **{key: value + '-自动' for key, value in regions.items()},
+    }
     result = {}
     for policy in policies or []:
         policy_id = str(policy.get('id') or '').upper()
-        if policy_id == 'ALL':
-            group = 'Steward-所有-自动'
-        elif policy_id == 'AI':
-            group = 'Steward-AI-通用'
-        elif policy_id == 'YOUTUBE':
-            group = 'Steward-YouTube-自动'
-        elif policy_id == 'SPOTIFY':
-            group = 'Steward-Spotify-自动'
-        elif policy_id in regions:
-            group = 'Steward-' + regions[policy_id] + '-自动'
+        if policy_id in builtins:
+            result[policy_id] = builtins[policy_id]
         elif policy_id:
-            group = 'Steward-策略-' + policy_id
-        else:
-            continue
-        result[policy_id] = group
+            label = str(policy.get('name') or policy_id).strip().replace(',', '')
+            result[policy_id] = label if label.endswith('-自动') else label + '-自动'
     return result
 
 

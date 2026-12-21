@@ -92,17 +92,43 @@ def put_groups(opener, groups):
         return response.status, response.read().decode('utf-8', 'replace')
 
 
-def set_members(by_name, name, members, valid):
-    group = by_name.get(name)
-    if group is None:
-        return False
-    desired = list(dict.fromkeys(member for member in members if member in valid))
-    changed = group.get('mode') != 'static' or group.get('members') != desired or group.get('keywords') != []
-    group['mode'] = 'static'
-    group['members'] = desired
-    group['keywords'] = []
-    group.pop('subscriptionIds', None)
-    return changed
+def policy_group_keywords(policy_id, policy):
+    builtins = {
+        'ALL': [], 'AI': ['ai'], 'YOUTUBE': ['YouTube'], 'SPOTIFY': ['Spotify'],
+        'US': ['us', 'united', '美国'], 'HK': ['hk', 'hong', '香港'],
+        'JP': ['jp', 'japan', '日本'], 'SG': ['sg', 'singapore', '新加坡'],
+        'TW': ['tw', 'taiwan', '台湾'],
+    }
+    if policy_id in builtins:
+        return builtins[policy_id]
+    label = str(policy.get('name') or policy_id).strip()
+    return [label] if label else []
+
+
+def standard_group(policy_id, group_name, policy):
+    return dict(
+        id='auto-policy-' + policy_id.lower(), name=group_name, type='urltest',
+        kind=None, mode='dynamic', members=[], keywords=policy_group_keywords(policy_id, policy),
+        testUrl='', expectedStatus='', interval='300s', tolerance=100, enabled=True,
+    )
+
+
+def remove_steward_groups(groups):
+    stale = {group.get('name') for group in groups
+             if str(group.get('name') or '').startswith('Steward-')}
+    if not stale:
+        return groups, False
+    changed = True
+    kept = []
+    for group in groups:
+        if group.get('name') in stale:
+            continue
+        if isinstance(group.get('members'), list):
+            clean = [member for member in group['members'] if member not in stale]
+            if clean != group['members']:
+                group['members'] = clean
+        kept.append(group)
+    return kept, changed
 
 
 def main():
@@ -209,90 +235,30 @@ def main():
         nodes = [item for item in nodes if item['name'] in published_names]
         all_names = list(dict.fromkeys(item['name'] for item in nodes))
         all_name_set = set(all_names)
+        policy_groups = {str(key).upper(): value for key, value in policy_groups.items()}
+        policy_specs = {str(item.get('id') or '').upper(): item for item in (publication.get('policies') or [])}
+        groups, removed_steward = remove_steward_groups(groups)
+        changed = removed_steward
+        by_name = {group.get('name'): group for group in groups}
+        group_names = set(by_name)
         for policy_id, group_name in policy_groups.items():
-            if not isinstance(group_name, str) or not group_name.startswith('Steward-'):
+            if not isinstance(group_name, str) or not group_name or group_name.startswith('Steward-'):
                 print('SKIP invalid-policy-group', flush=True)
                 return 0
-            if not any(group.get('name') == group_name for group in groups):
-                template = next((group for group in groups
-                                 if group.get('name') == 'Steward-香港-自动'
-                                 or (group.get('type') == 'urltest' and group.get('mode') in ('static', 'dynamic'))), None)
-                if template:
-                    managed_group = copy.deepcopy(template)
-                    managed_group['id'] = 'steward-policy-' + str(policy_id).lower()
-                    managed_group['name'] = group_name
-                    managed_group['members'] = []
-                    groups.append(managed_group)
-        by_name = {group.get('name'): group for group in groups}
-        group_names = set(by_name)
-        valid = all_name_set | group_names
-        changed = False
+            if group_name not in by_name:
+                group = standard_group(policy_id, group_name, policy_specs.get(policy_id, {}))
+                groups.append(group)
+                by_name[group_name] = group
+                changed = True
 
-        for group in groups:
-            members = group.get('members')
-            if isinstance(members, list):
-                clean = [member for member in members if member in valid]
-                if clean != members:
-                    group['members'] = clean
-                    changed = True
-
-        row_by_name = {item['name']: item for item in published_rows}
-        regions = {
-            code: [name for name in all_names if row_by_name[name].get('region') == code]
-            for code in ('US', 'JP', 'SG', 'HK', 'TW')
-        }
-        policy_groups = {str(key).upper(): value for key, value in policy_groups.items()}
-        member_names = {}
-        for policy_id, members in policy_members.items():
-            if policy_id not in policy_groups or not isinstance(members, list):
-                continue
-            member_names[policy_id.upper()] = [name for name in members if name in all_name_set]
-        if 'ALL' in policy_groups and not member_names.get('ALL'):
-            print('SKIP no verified ALL nodes', flush=True)
-            return 0
-
-        for policy_id, group_name in policy_groups.items():
-            members = member_names.get(policy_id, [])
-            if policy_id == 'AI' and not members:
-                members = regions['US'] + regions['JP']
-            changed = set_members(by_name, group_name, members, valid) or changed
-
-        managed_members = [
-            ('所有-手动', all_names),
-            ('AI 通用', regions['US'] + regions['JP']),
-        ]
-        for name, members in managed_members:
-            changed = set_members(by_name, name, members, valid) or changed
-
-        # Keep legacy business groups aligned with their corresponding policy ID.
-        if 'YOUTUBE' in policy_groups and 'SPOTIFY' not in policy_groups:
-            changed = set_members(by_name, 'Steward-Spotify-自动', member_names.get('YOUTUBE', []), valid) or changed
-
-        # These two legacy business groups duplicate the Steward groups and are
-        # intentionally removed. Spotify must remain a direct leaf list on its
-        # Steward group so mobile clients can select the nodes themselves.
-        before_count = len(groups)
-        groups[:] = [group for group in groups if group.get('name') not in ('YouTube 可用', 'Spotify 可用')]
-        if len(groups) != before_count:
-            changed = True
-        by_name = {group.get('name'): group for group in groups}
-        group_names = set(by_name)
-        valid = all_name_set | group_names
-        if '常用-自动' in by_name and 'Steward-所有-自动' in by_name:
-            changed = set_members(by_name, '常用-自动', ['Steward-所有-自动'], valid) or changed
-
-        # Use the same probe target and expected status as Steward's base
-        # evidence. Open-Box otherwise tests a different HTTP variant and can
-        # report a different health result for the same node.
-        aggregate = by_name.get('Steward-所有-自动')
-        if aggregate is not None:
-            for field, value in (
-                ('testUrl', 'https://www.gstatic.com/generate_204'),
-                ('expectedStatus', '204'),
-            ):
-                if aggregate.get(field) != value:
-                    aggregate[field] = value
-                    changed = True
+        # Keep the existing Open-Box dynamic groups and their keyword rules.
+        # Only normalize newly created groups; membership is intentionally not
+        # converted to a static node list here.
+        for group_name in policy_groups.values():
+            group = by_name[group_name]
+            if group.get('mode') == 'dynamic' and group.get('members'):
+                group['members'] = []
+                changed = True
 
         if not changed:
             print('OK unchanged nodes=%d rename_enabled=%s' % (len(all_names), (output.get('renameOptions') or {}).get('enabled')), flush=True)

@@ -49,17 +49,16 @@ class Checks(unittest.TestCase):
         names=[row['output_name'] for row in selection]
         yaml_names=[row['name'] for row in yaml.safe_load(snap['openbox'])['proxies']]
         sr_names=[url.unquote(line.rsplit('#',1)[-1]) for line in base64.b64decode(snap['sr']).decode().splitlines()]
-        self.assertIn('自有-美国-01',names)
+        self.assertIn('自有-美国-01 · AI+YouTube+Spotify+X',names)
         self.assertIn('自有-美国-02',names)
-        self.assertIn('自有-美国-03',names)
+        self.assertIn('自有-美国-03 · YouTube',names)
         self.assertEqual(len(names), len(set(names)))
-        self.assertTrue(all(' · ' not in name for name in names))
         with tempfile.TemporaryDirectory() as d:
             worker.write_publication_artifacts(Path(d),snap,selection,state,CFG,nodes,policies)
             manifest=json.loads((Path(d)/'publication.json').read_text())
-        self.assertEqual(manifest['policy_groups']['X'],'Steward-策略-X')
-        self.assertEqual(set(manifest['policy_members']['SPOTIFY']), {'自有-美国-01'})
-        self.assertEqual(set(manifest['policy_members']['YOUTUBE']), {'自有-美国-01','自有-美国-03'})
+        self.assertEqual(manifest['policy_groups']['X'],'X-自动')
+        self.assertEqual(set(manifest['policy_members']['SPOTIFY']), {'自有-美国-01 · AI+YouTube+Spotify+X'})
+        self.assertEqual(set(manifest['policy_members']['YOUTUBE']), {'自有-美国-01 · AI+YouTube+Spotify+X','自有-美国-03 · YouTube'})
         self.assertEqual(set(manifest['policy_members']['AI']), set(names))
 
     def test_published_node_names_are_stable_across_selection_changes(self):

@@ -470,7 +470,12 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
             source_class = '自有' if source_class.lower() in ('openbox', 'open-box', 'custom') else '公益'
         region_name = REGION_NAMES.get(str(nodes[key][2] or '').upper(), '其他')
         identity_name = stable_output_name(state, fp, source_class, region_name)
-        output['name'] = identity_name
+        business_tags = _business_policy_names(policy_specs, verified)
+        suffix = ' · ' + '+'.join(business_tags) if business_tags else ''
+        output['name'] = identity_name + suffix
+        while output['name'] in names:
+            identity_name = f'{source_class}-{region_name}-{len(names) + 1:02d}'
+            output['name'] = identity_name + suffix
         names.add(output['name'])
         selection[-1]['output_name'] = output['name']
         sr.append(normalize(output))
