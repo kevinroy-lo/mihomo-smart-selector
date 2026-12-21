@@ -66,7 +66,7 @@ services:
     image: python:3.11-slim
     container_name: node-steward-feed
     restart: unless-stopped
-    user: "10001:10001"
+    user: "0:0"
     working_dir: /app
     command: ["python3", "-B", "/app/publisher/worker.py"]
     environment:
@@ -77,6 +77,9 @@ services:
       STEWARD_CORE: /usr/local/bin/steward-probe-core
       STEWARD_PROBE_BUDGET: "24"
       STEWARD_PROBE_WORKERS: "4"
+      STEWARD_PROBE_ROUTING_MARK: "0x02000024"
+      STEWARD_PROBE_DNS_SERVERS: "223.5.5.5,119.29.29.29"
+      STEWARD_FEED_OWNER: "10001:10001"
       PYTHONPATH: /libext
       PYTHONDONTWRITEBYTECODE: "1"
       TMPDIR: /tmp
@@ -91,6 +94,10 @@ services:
       - /tmp:size=32m,mode=1777
     security_opt:
       - no-new-privileges:true
+    cap_add:
+      - NET_ADMIN
+      - DAC_OVERRIDE
+      - CHOWN
     cap_drop:
       - ALL
     mem_limit: 256m

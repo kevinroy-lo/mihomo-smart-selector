@@ -208,7 +208,7 @@ def main():
             print('SKIP invalid-policy-membership', flush=True)
             return 0
         published_names = {row['name'] for row in published_rows}
-        if any(name not in available_names for name in published_names):
+        if published_names != available_names:
             try:
                 refresh_request = urllib.request.Request(
                     BASE + '/api/openbox/subscriptions/' + str(output['id']) + '/refresh',
@@ -228,7 +228,7 @@ def main():
             except (OSError, ValueError, urllib.error.HTTPError) as exc:
                 print('SKIP output-subscription-refresh error=%s' % type(exc).__name__, flush=True)
                 return 0
-        if any(name not in available_names for name in published_names):
+        if published_names != available_names:
             print('SKIP output-subscription-not-refreshed published=%d available=%d' %
                   (len(published_names), len(available_names)), flush=True)
             return 0
@@ -251,13 +251,57 @@ def main():
                 by_name[group_name] = group
                 changed = True
 
-        # Keep the existing Open-Box dynamic groups and their keyword rules.
-        # Only normalize newly created groups; membership is intentionally not
-        # converted to a static node list here.
-        for group_name in policy_groups.values():
+        # Bind every managed auto group to the current publication roster.
+        # Dynamic keyword groups otherwise re-expand stale/unrelated nodes and
+        # make Open-Box probe the candidate directory instead of the feed.
+        member_names = {}
+        for raw_policy_id, members in policy_members.items():
+            policy_id = str(raw_policy_id).upper()
+            if policy_id in policy_groups and isinstance(members, list):
+                member_names[policy_id] = [name for name in members if name in all_name_set]
+        if 'ALL' not in member_names or not member_names['ALL']:
+            print('SKIP no verified ALL nodes', flush=True)
+            return 0
+        row_by_name = {item['name']: item for item in published_rows}
+        regions = {
+            code: [name for name in all_names if row_by_name[name].get('region') == code]
+            for code in ('US', 'JP', 'SG', 'HK', 'TW')
+        }
+        for policy_id, group_name in policy_groups.items():
             group = by_name[group_name]
-            if group.get('mode') == 'dynamic' and group.get('members'):
-                group['members'] = []
+            members = member_names.get(policy_id, [])
+            if policy_id == 'AI' and not members:
+                members = regions['US'] + regions['JP']
+            if not members and policy_id == 'ALL':
+                print('SKIP empty ALL members', flush=True)
+                return 0
+            if group.get('members') != members:
+                group['members'] = members
+                changed = True
+            if group.get('mode') != 'static':
+                group['mode'] = 'static'
+                changed = True
+            if group.get('keywords'):
+                group['keywords'] = []
+                changed = True
+            if group.get('type') == 'urltest':
+                test_url = (
+                    'https://www.youtube.com/generate_204'
+                    if policy_id == 'YOUTUBE'
+                    else 'https://www.gstatic.com/generate_204'
+                )
+                for field, value in (
+                    ('interval', '600s'), ('tolerance', 100),
+                    ('testUrl', test_url), ('expectedStatus', '204'),
+                ):
+                    if group.get(field) != value:
+                        group[field] = value
+                        changed = True
+
+        # The manual selector is a view of the same current publication.
+        if by_name.get('所有-手动') is not None:
+            if by_name['所有-手动'].get('members') != all_names:
+                by_name['所有-手动']['members'] = all_names
                 changed = True
 
         if not changed:

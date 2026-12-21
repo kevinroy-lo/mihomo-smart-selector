@@ -32,10 +32,27 @@ class NoRedirect(u.HTTPRedirectHandler):
     def redirect_request(self,*args):return None
 op=u.build_opener(u.ProxyHandler({}),NoRedirect())
 
+
+def _feed_owner(file):
+    raw=os.getenv('STEWARD_FEED_OWNER','').strip()
+    feed_dir=os.getenv('STEWARD_FEED_DIR','').strip()
+    if not raw or not feed_dir:
+        return None
+    try:
+        uid,gid=(int(item,0) for item in raw.split(':',1))
+        Path(file).resolve().relative_to(Path(feed_dir).resolve())
+        return uid,gid
+    except (ValueError,TypeError,OSError):
+        return None
+
+
 def atomic(file,obj):
     with tempfile.NamedTemporaryFile('w',dir=file.parent,delete=False,encoding='utf-8') as f:
         json.dump(obj,f,separators=(',',':'),ensure_ascii=False);f.flush();os.fsync(f.fileno())
     os.replace(f.name,file)
+    owner=_feed_owner(file)
+    if owner is not None:
+        os.chown(file,*owner)
 
 
 def publication_policy_groups(policies):
@@ -897,7 +914,20 @@ def probe_proxy(p,name):
 class Core:
     def __init__(self,folder,proxies):
         self.secret=secrets.token_hex(24);self.base='http://127.0.0.1:19091/'
-        atomic(folder/'config.yaml',{'external-controller':'127.0.0.1:19091','secret':self.secret,'proxies':proxies,'rules':['MATCH,REJECT']})
+        core_config={'external-controller':'127.0.0.1:19091','secret':self.secret,'proxies':proxies,'rules':['MATCH,REJECT']}
+        routing_mark=os.getenv('STEWARD_PROBE_ROUTING_MARK','').strip()
+        if routing_mark:
+            try:
+                core_config['routing-mark']=int(routing_mark,0)
+            except ValueError as exc:
+                raise RuntimeError('invalid STEWARD_PROBE_ROUTING_MARK') from exc
+        dns_servers=[item.strip() for item in os.getenv('STEWARD_PROBE_DNS_SERVERS','').split(',') if item.strip()]
+        if dns_servers:
+            core_config['dns']={
+                'enable':True,'ipv6':False,'enhanced-mode':'redir-host',
+                'nameserver':dns_servers,'proxy-server-nameserver':dns_servers,
+            }
+        atomic(folder/'config.yaml',core_config)
         self.p=subprocess.Popen([os.getenv('STEWARD_CORE','/lab/mihomo'),'-d',str(folder)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         for _ in range(60):
             if self.p.poll()!=None:break
