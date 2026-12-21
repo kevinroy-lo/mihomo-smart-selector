@@ -38,7 +38,31 @@ def atomic(file,obj):
     os.replace(f.name,file)
 
 
-def write_publication_artifacts(folder, snapshot, selection, state, cfg, nodes):
+def publication_policy_groups(policies):
+    """Stable client group names keyed by policy ID."""
+    regions = {'US': '美国', 'HK': '香港', 'JP': '日本', 'SG': '新加坡', 'TW': '台湾'}
+    result = {}
+    for policy in policies or []:
+        policy_id = str(policy.get('id') or '').upper()
+        if policy_id == 'ALL':
+            group = 'Steward-所有-自动'
+        elif policy_id == 'AI':
+            group = 'Steward-AI-通用'
+        elif policy_id == 'YOUTUBE':
+            group = 'Steward-YouTube-自动'
+        elif policy_id == 'SPOTIFY':
+            group = 'Steward-Spotify-自动'
+        elif policy_id in regions:
+            group = 'Steward-' + regions[policy_id] + '-自动'
+        elif policy_id:
+            group = 'Steward-策略-' + policy_id
+        else:
+            continue
+        result[policy_id] = group
+    return result
+
+
+def write_publication_artifacts(folder, snapshot, selection, state, cfg, nodes, policies=None):
     """Persist explainable selection/audit data without proxy credentials."""
     manifest=[]
     for row in selection or []:
@@ -51,11 +75,24 @@ def write_publication_artifacts(folder, snapshot, selection, state, cfg, nodes):
         item.pop('key',None)
         item.pop('fingerprint',None)
         manifest.append(item)
+    policy_groups = publication_policy_groups(policies)
+    policy_members = {}
+    for policy_id in policy_groups:
+        members = []
+        for row in manifest:
+            verified = set(row.get('verified_policies') or [])
+            include = policy_id in verified
+            if policy_id == 'AI' and row.get('region') in ('US', 'JP'):
+                include = True
+            if include:
+                members.append(row['name'])
+        policy_members[policy_id] = members
     artifact=dict(
         revision=ident({'at':snapshot.get('at'), 'openbox':snapshot.get('openbox','')}),
         at=snapshot.get('at',0),expires=snapshot.get('expires',0),
         counts=snapshot.get('counts',{}),total=snapshot.get('total',0),
         cooling=snapshot.get('cooling',0),selection=manifest,
+        policy_groups=policy_groups,policy_members=policy_members,
         sources={sid:{'level':int(src.get('level',0)),'until':int(src.get('until',0)),
                       'errors':int(src.get('errors',0)),'at':int(src.get('at',0))}
                  for sid,src in state.get('sources',{}).items()},
@@ -1051,7 +1088,8 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
     atomic(dest,snap)
     if policies:
         atomic(folder/'pool.json',pool_view(nodes,state,now,selection or [],cfg))
-        write_publication_artifacts(folder,snap,selection or [],state,cfg,nodes)
+        write_publication_artifacts(folder,snap,selection or [],state,cfg,nodes,policies)
+        atomic(file,state)
     return snap
 
 if __name__=='__main__':

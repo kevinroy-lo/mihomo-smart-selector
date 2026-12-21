@@ -311,6 +311,28 @@ def policy_matches(policy, region, evidence, now, source=None):
     return all(valid(evidence, service, now) for service in (*services,*custom_targets))
 
 
+def stable_output_name(state, fingerprint, source_class, region_name):
+    """Keep a node's client identity stable as pool membership changes."""
+    registry = state.setdefault('published_names', {})
+    existing = registry.get(fingerprint)
+    prefix = f'{source_class}-{region_name}-'
+    if isinstance(existing, str) and existing.startswith(prefix):
+        return existing
+    next_numbers = state.setdefault('published_name_next', {})
+    counter_key = prefix
+    used = [
+        int(value[len(prefix):])
+        for value in registry.values()
+        if isinstance(value, str) and value.startswith(prefix)
+        and value[len(prefix):].isdigit()
+    ]
+    number = max(int(next_numbers.get(counter_key, 1)), max(used, default=0) + 1)
+    name = f'{prefix}{number:02d}'
+    registry[fingerprint] = name
+    next_numbers[counter_key] = number + 1
+    return name
+
+
 def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6, policies=None):
     # A policy document is deliberately an optional overlay. Existing source
     # configurations keep their legacy labels until the operator saves the new
@@ -447,16 +469,8 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         if source_class not in ('公益', '自有'):
             source_class = '自有' if source_class.lower() in ('openbox', 'open-box', 'custom') else '公益'
         region_name = REGION_NAMES.get(str(nodes[key][2] or '').upper(), '其他')
-        counter_key = (source_class, region_name)
-        sequence[counter_key] += 1
-        identity_name = f'{source_class}-{region_name}-{sequence[counter_key]:02d}'
-        business_tags = _business_policy_names(policy_specs, verified)
-        suffix = ' · ' + '+'.join(business_tags) if business_tags else ''
-        output['name'] = identity_name + suffix
-        while output['name'] in names:
-            sequence[counter_key] += 1
-            identity_name = f'{source_class}-{region_name}-{sequence[counter_key]:02d}'
-            output['name'] = identity_name + suffix
+        identity_name = stable_output_name(state, fp, source_class, region_name)
+        output['name'] = identity_name
         names.add(output['name'])
         selection[-1]['output_name'] = output['name']
         sr.append(normalize(output))

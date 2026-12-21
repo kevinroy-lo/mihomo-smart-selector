@@ -160,6 +160,27 @@ def main():
         if not published_rows:
             print('SKIP publication-empty', flush=True)
             return 0
+        policy_groups = publication.get('policy_groups')
+        policy_members = publication.get('policy_members')
+        if policy_groups is None or policy_members is None:
+            # Older manifests expose only selection rows; retain a safe bridge
+            # until the publisher emits the explicit roster fields.
+            policy_groups = {
+                'ALL': 'Steward-所有-自动', 'AI': 'Steward-AI-通用',
+                'YOUTUBE': 'Steward-YouTube-自动', 'SPOTIFY': 'Steward-Spotify-自动',
+                'US': 'Steward-美国-自动', 'HK': 'Steward-香港-自动',
+                'JP': 'Steward-日本-自动', 'SG': 'Steward-新加坡-自动',
+                'TW': 'Steward-台湾-自动',
+            }
+            policy_members = {policy_id: [] for policy_id in policy_groups}
+            for row in published_rows:
+                verified = set(row.get('verified_policies') or [])
+                for policy_id in policy_groups:
+                    if policy_id in verified or (policy_id == 'AI' and row.get('region') in ('US', 'JP')):
+                        policy_members[policy_id].append(row['name'])
+        if not isinstance(policy_groups, dict) or not isinstance(policy_members, dict):
+            print('SKIP invalid-policy-membership', flush=True)
+            return 0
         published_names = {row['name'] for row in published_rows}
         if any(name not in available_names for name in published_names):
             try:
@@ -188,6 +209,18 @@ def main():
         nodes = [item for item in nodes if item['name'] in published_names]
         all_names = list(dict.fromkeys(item['name'] for item in nodes))
         all_name_set = set(all_names)
+        for policy_id, group_name in policy_groups.items():
+            if not isinstance(group_name, str) or not group_name.startswith('Steward-'):
+                print('SKIP invalid-policy-group', flush=True)
+                return 0
+            if not any(group.get('name') == group_name for group in groups):
+                template = next((group for group in groups if group.get('name') == 'Steward-香港-自动'), None)
+                if template:
+                    managed_group = copy.deepcopy(template)
+                    managed_group['id'] = 'steward-policy-' + str(policy_id).lower()
+                    managed_group['name'] = group_name
+                    managed_group['members'] = []
+                    groups.append(managed_group)
         by_name = {group.get('name'): group for group in groups}
         group_names = set(by_name)
         valid = all_name_set | group_names
@@ -206,44 +239,32 @@ def main():
             code: [name for name in all_names if row_by_name[name].get('region') == code]
             for code in ('US', 'JP', 'SG', 'HK', 'TW')
         }
-        verified_all_names = {
-            name for name in all_names
-            if 'ALL' in (row_by_name[name].get('verified_policies') or [])
-        }
-        youtube = [name for name in all_names
-                   if 'YOUTUBE' in (row_by_name[name].get('verified_policies') or [])]
-
-        # ``current.json`` also carries regional candidates used to keep each
-        # regional policy at its requested size. They are not high-availability
-        # evidence. The aggregate automatic group must contain only nodes that
-        # passed the ALL policy. If the audit artifact is unavailable, do not
-        # touch the aggregate group; an incomplete audit must never widen it.
-        all_auto = (
-            [name for name in all_names if name in verified_all_names]
-            if verified_all_names is not None else None
-        )
-        if verified_all_names is not None and not all_auto:
+        policy_groups = {str(key).upper(): value for key, value in policy_groups.items()}
+        member_names = {}
+        for policy_id, members in policy_members.items():
+            if policy_id not in policy_groups or not isinstance(members, list):
+                continue
+            member_names[policy_id.upper()] = [name for name in members if name in all_name_set]
+        if 'ALL' in policy_groups and not member_names.get('ALL'):
             print('SKIP no verified ALL nodes', flush=True)
             return 0
 
+        for policy_id, group_name in policy_groups.items():
+            members = member_names.get(policy_id, [])
+            if policy_id == 'AI' and not members:
+                members = regions['US'] + regions['JP']
+            changed = set_members(by_name, group_name, members, valid) or changed
+
         managed_members = [
-            ('Steward-美国-自动', regions['US']),
-            ('Steward-日本-自动', regions['JP']),
-            ('Steward-新加坡-自动', regions['SG']),
-            ('Steward-香港-自动', regions['HK']),
-            ('Steward-台湾-自动', regions['TW']),
-            ('Steward-AI-通用', regions['US'] + regions['JP']),
             ('所有-手动', all_names),
             ('AI 通用', regions['US'] + regions['JP']),
         ]
-        if all_auto is not None:
-            managed_members.insert(5, ('Steward-所有-自动', all_auto))
-
         for name, members in managed_members:
             changed = set_members(by_name, name, members, valid) or changed
-        if youtube:
-            changed = set_members(by_name, 'Steward-YouTube-自动', youtube, valid) or changed
-            changed = set_members(by_name, 'Steward-Spotify-自动', youtube, valid) or changed
+
+        # Keep legacy business groups aligned with their corresponding policy ID.
+        if 'YOUTUBE' in policy_groups and 'SPOTIFY' not in policy_groups:
+            changed = set_members(by_name, 'Steward-Spotify-自动', member_names.get('YOUTUBE', []), valid) or changed
 
         # These two legacy business groups duplicate the Steward groups and are
         # intentionally removed. Spotify must remain a direct leaf list on its
@@ -255,7 +276,6 @@ def main():
         by_name = {group.get('name'): group for group in groups}
         group_names = set(by_name)
         valid = all_name_set | group_names
-        changed = set_members(by_name, 'Steward-Spotify-自动', youtube, valid) or changed
         if '常用-自动' in by_name and 'Steward-所有-自动' in by_name:
             changed = set_members(by_name, '常用-自动', ['Steward-所有-自动'], valid) or changed
 
