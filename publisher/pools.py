@@ -54,9 +54,13 @@ PUBLISH_MIN_ATTEMPTS=_env_number('STEWARD_PUBLISH_MIN_ATTEMPTS',5,int,1)
 PUBLISH_MIN_STREAK=_env_number('STEWARD_PUBLISH_MIN_STREAK',3,int,1)
 PUBLISH_RECENT_WINDOW=_env_number('STEWARD_PUBLISH_RECENT_WINDOW',5,int,1)
 PUBLISH_MIN_RECENT_RATE=_env_number('STEWARD_PUBLISH_MIN_RECENT_RATE',0.8,float)
+# A clean recent streak must not launder a chronically flaky node, so the whole
+# rolling window keeps a lower floor as well.
+PUBLISH_MIN_TOTAL_RATE=_env_number('STEWARD_PUBLISH_MIN_TOTAL_RATE',0.6,float)
 PUBLISH_TOPUP_MIN_ATTEMPTS=_env_number('STEWARD_PUBLISH_TOPUP_MIN_ATTEMPTS',3,int,1)
 PUBLISH_TOPUP_MIN_STREAK=_env_number('STEWARD_PUBLISH_TOPUP_MIN_STREAK',2,int,1)
 PUBLISH_TOPUP_MIN_RECENT_RATE=_env_number('STEWARD_PUBLISH_TOPUP_MIN_RECENT_RATE',0.6,float)
+PUBLISH_TOPUP_MIN_TOTAL_RATE=_env_number('STEWARD_PUBLISH_TOPUP_MIN_TOTAL_RATE',0.4,float)
 PUBLISH_MAX_DELAY_MS=_env_number('STEWARD_PUBLISH_MAX_DELAY_MS',1500,int,1)
 PUBLISH_MIN_FILL=_env_number('STEWARD_PUBLISH_MIN_FILL',2,int,0)
 
@@ -167,6 +171,7 @@ def publish_tier(source,e,now):
     attempts=len(samples)
     recent=samples[-PUBLISH_RECENT_WINDOW:]
     recent_rate=sum(1 for value in recent if value>0)/len(recent)
+    total_rate=sum(1 for value in samples if value>0)/attempts
     streak=0
     for value in reversed(samples):
         if value>0:
@@ -174,10 +179,10 @@ def publish_tier(source,e,now):
         else:
             break
     if (attempts>=PUBLISH_MIN_ATTEMPTS and streak>=PUBLISH_MIN_STREAK
-            and recent_rate>=PUBLISH_MIN_RECENT_RATE):
+            and recent_rate>=PUBLISH_MIN_RECENT_RATE and total_rate>=PUBLISH_MIN_TOTAL_RATE):
         return 2
     if (attempts>=PUBLISH_TOPUP_MIN_ATTEMPTS and streak>=PUBLISH_TOPUP_MIN_STREAK
-            and recent_rate>=PUBLISH_TOPUP_MIN_RECENT_RATE):
+            and recent_rate>=PUBLISH_TOPUP_MIN_RECENT_RATE and total_rate>=PUBLISH_TOPUP_MIN_TOTAL_RATE):
         return 1
     return 0
 

@@ -38,6 +38,11 @@ class Stability(unittest.TestCase):
         tier = publish_tier(self.state['sources']['a'], self.state['nodes'][self.keys[0]], NOW)
         self.assertLess(tier, 2)
 
+    def test_clean_streak_cannot_launder_a_flaky_history(self):
+        # 5 straight successes after 4 failures: 5/9 overall is still flaky.
+        self.seed(self.keys[0], [0, 0, 0, 0] + [50] * 5)
+        self.assertEqual(publish_tier(self.state['sources']['a'], self.state['nodes'][self.keys[0]], NOW), 1)
+
     def test_low_success_rate_is_not_stable(self):
         self.seed(self.keys[0], [50, 0, 50])
         tier = publish_tier(self.state['sources']['a'], self.state['nodes'][self.keys[0]], NOW)
