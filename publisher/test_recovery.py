@@ -4,6 +4,15 @@ from pools import AI,SERVICES,record,publish
 from worker import schedule,entries
 from test_worker import NOW,RAW,P
 
+from pools import record as _record
+def record(source,e,service,ms,now):
+    # Publication requires a recent winning streak, so a single seeded success
+    # stands for a short stable history in fixtures.
+    _record(source,e,service,ms,now)
+    if service=='base' and isinstance(ms,(int,float)) and ms>0 and not (source or {}).get('level'):
+        for _ in range(4):
+            _record(source,e,service,ms,now)
+
 class Recovery(unittest.TestCase):
     def setUp(self):
         self.nodes=entries(RAW,'a')

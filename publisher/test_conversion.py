@@ -14,7 +14,9 @@ CASES=[V,dict(V,type='vmess',alterId=0,cipher='auto')]+[dict(type=k,name='日本
 def snapshot():
     nodes=entries(json.dumps({'proxies':CASES}),'lab')
     state={'nodes':{},'sources':{'lab':{}}}
-    for k in nodes:record({},state['nodes'].setdefault(k,{}),'base',42,NOW)
+    for k in nodes:
+        e=state['nodes'].setdefault(k,{})
+        for _ in range(5):record({},e,'base',42,NOW)
     return publish(nodes,state,NOW,limit=len(CASES))
 
 class Conversion(unittest.TestCase):

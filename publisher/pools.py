@@ -29,6 +29,37 @@ def _business_policy_names(policy_specs, verified):
 # few minutes without tripping on an unlucky run of dead candidates.
 BREAKER_WINDOW=max(30,int(os.getenv('STEWARD_BREAKER_WINDOW','60')))
 
+# Client feeds are a stricter contract than the probe scheduler: recent success
+# alone is not enough to call a node high availability. Keep this gate separate
+# from current_base() so discovery and recovery can still use one successful
+# probe while publication requires sustained evidence.
+def _env_number(name, default, cast, minimum=None):
+    try:
+        value = cast(os.getenv(name, default))
+    except (TypeError, ValueError):
+        value = cast(default)
+    if minimum is not None and value < minimum:
+        value = cast(default)
+    return value
+
+
+# A node is 'stable' (tier 2) only with enough samples, a recent winning streak
+# and a high success rate inside the recent window; 'top-up' (tier 1) nodes may
+# only fill a policy up to PUBLISH_MIN_FILL when too few stable nodes exist.
+# Anything else stays out of client feeds (tier 0). The recent window matters
+# because a client speed test only sees what the node does now: a node that
+# failed an hour ago but passed its last five probes is healthy, and a node
+# that passed once is not proven at all.
+PUBLISH_MIN_ATTEMPTS=_env_number('STEWARD_PUBLISH_MIN_ATTEMPTS',5,int,1)
+PUBLISH_MIN_STREAK=_env_number('STEWARD_PUBLISH_MIN_STREAK',3,int,1)
+PUBLISH_RECENT_WINDOW=_env_number('STEWARD_PUBLISH_RECENT_WINDOW',5,int,1)
+PUBLISH_MIN_RECENT_RATE=_env_number('STEWARD_PUBLISH_MIN_RECENT_RATE',0.8,float)
+PUBLISH_TOPUP_MIN_ATTEMPTS=_env_number('STEWARD_PUBLISH_TOPUP_MIN_ATTEMPTS',3,int,1)
+PUBLISH_TOPUP_MIN_STREAK=_env_number('STEWARD_PUBLISH_TOPUP_MIN_STREAK',2,int,1)
+PUBLISH_TOPUP_MIN_RECENT_RATE=_env_number('STEWARD_PUBLISH_TOPUP_MIN_RECENT_RATE',0.6,float)
+PUBLISH_MAX_DELAY_MS=_env_number('STEWARD_PUBLISH_MAX_DELAY_MS',1500,int,1)
+PUBLISH_MIN_FILL=_env_number('STEWARD_PUBLISH_MIN_FILL',2,int,0)
+
 def ident(obj):
     return hashlib.sha256(json.dumps(obj,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
@@ -108,6 +139,52 @@ def generation(source):
 
 def current_base(source,e,now):
     return e.get('base',{}).get('generation',0)==generation(source) and valid(e,'base',now)
+
+def publish_tier(source,e,now):
+    """Return 2 for a stable node, 1 for a top-up only node, 0 to exclude.
+
+    Tier 2 requires a fresh successful base probe, no consecutive failures, a
+    bounded delay, enough rolling samples, a recent winning streak and a high
+    rolling success rate. Tier 1 is a weaker fallback used only to keep a
+    policy from going empty. Everything else is not published at all, so a
+    single lucky probe can no longer put a node into a client feed.
+    """
+    if source is not None:
+        if source.get('level') or not current_base(source,e,now):
+            return 0
+    elif not valid(e,'base',now):
+        return 0
+    samples=e.get('recent',{}).get('base') or e.get('samples',[])
+    samples=[value for value in samples
+             if isinstance(value,(int,float)) and not isinstance(value,bool)]
+    if not samples or samples[-1]<=0:
+        return 0
+    metric=e.get('metrics',{}).get('base',{}) or {}
+    if int(metric.get('consecutive_failures',0) or 0)>0:
+        return 0
+    if int(metric.get('last_ms',0) or 0)>PUBLISH_MAX_DELAY_MS:
+        return 0
+    attempts=len(samples)
+    recent=samples[-PUBLISH_RECENT_WINDOW:]
+    recent_rate=sum(1 for value in recent if value>0)/len(recent)
+    streak=0
+    for value in reversed(samples):
+        if value>0:
+            streak+=1
+        else:
+            break
+    if (attempts>=PUBLISH_MIN_ATTEMPTS and streak>=PUBLISH_MIN_STREAK
+            and recent_rate>=PUBLISH_MIN_RECENT_RATE):
+        return 2
+    if (attempts>=PUBLISH_TOPUP_MIN_ATTEMPTS and streak>=PUBLISH_TOPUP_MIN_STREAK
+            and recent_rate>=PUBLISH_TOPUP_MIN_RECENT_RATE):
+        return 1
+    return 0
+
+
+def publishable_base(source,e,now):
+    """True when a node is stable enough for an unconditional client feed."""
+    return publish_tier(source,e,now)>=2
 
 def record(source,e,service,ms,now):
     # None means probe infrastructure unavailable. Never charge the source.
@@ -252,27 +329,31 @@ def publish(nodes,state,now,required=('ALL',),limit=6):
     for key,(sid,p,region) in sorted(nodes.items()):
         e=state['nodes'].get(key,{})
         source=state['sources'][sid]
-        if source.get('level') or not current_base(source,e,now):continue
+        tier=publish_tier(source,e,now)
+        if tier<1:continue
         labels=['ALL']+([region] if region else [])+[k.upper() for k in SERVICES if valid(e,k,now)]
         if all(valid(e,k,now) for k in AI):labels.append('AI')
         rec=records.setdefault(proxy_ident(p),{'rows':[],'tags':set()})
-        rec['rows'].append((rank(e),sid,key,e,frozenset(labels)))
+        rec['rows'].append((rank(e),sid,key,e,frozenset(labels),tier))
         rec['tags'].update(labels)
     # Identical node configs from several sources share one output entry and
     # keep every verified label, without combining services across sources.
     pools={}
     for fp,rec in records.items():
-        best=min(rec['rows'],key=lambda r:(r[0],r[2]))
+        best=min(rec['rows'],key=lambda r:(-r[5],r[0],r[2]))
         for label in rec['tags']:
-            pools.setdefault(label,[]).append((best[0],fp,best[1]))
+            pools.setdefault(label,[]).append((best[0],fp,best[1],best[5]))
     picked={}
     for label,rows in pools.items():
         used=Counter();chosen=[]
-        while rows and len(chosen)<limit:
-            row=min(rows,key=lambda x:(used[x[2]],x[0],x[1]));rows.remove(row)
-            _,fp,sid=row
-            if fp in chosen:continue
-            chosen.append(fp);used[sid]+=1
+        def take(candidates,target):
+            while candidates and len(chosen)<target:
+                row=min(candidates,key=lambda x:(used[x[2]],x[0],x[1]));candidates.remove(row)
+                _,fp,sid,_tier=row
+                if fp in chosen:continue
+                chosen.append(fp);used[sid]+=1
+        take([row for row in rows if row[3]>=2],limit)
+        take([row for row in rows if row[3]<2],min(limit,PUBLISH_MIN_FILL))
         picked[label]=chosen
     counts={k:len(v) for k,v in picked.items()}
     if not counts or any(not counts.get(k) for k in required):raise ValueError('incomplete')
@@ -292,15 +373,16 @@ def publish(nodes,state,now,required=('ALL',),limit=6):
     return dict(at=now,expires=expiry,counts=counts,total=len(sr),cooling=sum(bool(s.get('level')) for s in state['sources'].values()),openbox=body,sr=base64.b64encode(('\n'.join(sr)+'\n').encode()).decode())
 
 
-def policy_matches(policy, region, evidence, now, source=None):
+def policy_matches(policy, region, evidence, now, source=None, stable=True):
     """Return whether a node has the evidence required by one publish policy."""
     wanted_region = str(policy.get('region') or '').upper()
     if wanted_region and wanted_region != str(region or '').upper():
         return False
-    if source is not None:
-        if not current_base(source,evidence,now):
+    tier = publish_tier(source, evidence, now) if source is not None else publish_tier(None, evidence, now)
+    if stable:
+        if tier < 2:
             return False
-    elif not valid(evidence,'base',now):
+    elif tier < 1:
         return False
     services = tuple(str(item).lower() for item in policy.get('services') or ())
     custom_targets = tuple(
@@ -366,18 +448,20 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         source = state['sources'][sid]
         if source.get('level'):
             continue
-        # Publish only nodes with fresh successful base evidence. Regional
-        # groups are high-availability pools, not candidate queues. ALL also
-        # accepts an unknown region; region-specific policies stay strict.
-        if not current_base(source, e, now):
+        # Tier 2 nodes publish unconditionally; tier 1 nodes only top up a
+        # policy that would otherwise be short (see PUBLISH_MIN_FILL). A
+        # single lucky probe (tier 0) never reaches a client feed.
+        tier = publish_tier(source, e, now)
+        if tier < 1:
             continue
         labels = ['ALL'] + ([region] if region else []) + [k.upper() for k in SERVICES if valid(e, k, now)]
         if all(valid(e, k, now) for k in AI):
             labels.append('AI')
         rec = records.setdefault(proxy_ident(p), {'rows': [], 'tags': set(), 'policy_tags': set()})
-        policy_tags = {item['id'] for item in policy_specs if policy_matches(item, region, e, now, source)}
+        policy_tags = {item['id'] for item in policy_specs
+                       if policy_matches(item, region, e, now, source, stable=False)}
         all_policy_tags = policy_tags
-        rec['rows'].append((_rank_for(e), sid, key, e, frozenset(labels), frozenset(all_policy_tags)))
+        rec['rows'].append((_rank_for(e), sid, key, e, frozenset(labels), frozenset(all_policy_tags), tier))
         rec['tags'].update(labels)
         rec['policy_tags'].update(all_policy_tags)
 
@@ -394,13 +478,13 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
                 rows = [row for row in rec['rows'] if label in row[5]]
                 if not rows:
                     continue
-                best = min(rows, key=lambda row: (row[0], row[2]))
-                pools.setdefault(label, []).append((best[0], fp, best[1], best[2]))
+                best = min(rows, key=lambda row: (-row[6], row[0], row[2]))
+                pools.setdefault(label, []).append((best[0], fp, best[1], best[2], best[6]))
     else:
         for fp, rec in records.items():
-            best = min(rec['rows'], key=lambda row: (row[0], row[2]))
+            best = min(rec['rows'], key=lambda row: (-row[6], row[0], row[2]))
             for label in rec['tags']:
-                pools.setdefault(label, []).append((best[0], fp, best[1], best[2]))
+                pools.setdefault(label, []).append((best[0], fp, best[1], best[2], best[6]))
                 limits.setdefault(label, limit)
                 caps.setdefault(label, limit)
 
@@ -410,14 +494,24 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         rows = list(source_rows)
         used = Counter()
         chosen = []
-        while rows and len(chosen) < limits.get(label, limit):
-            index = min(range(len(rows)), key=lambda i: (used[rows[i][2]], rows[i][0], rows[i][1]))
-            _, fp, sid, key = rows.pop(index)
-            if fp in chosen or used[sid] >= caps.get(label, 1):
-                continue
-            chosen.append(fp)
-            used[sid] += 1
-            selected_keys.setdefault(label, {})[fp] = key
+        limit_for = limits.get(label, limit)
+        cap = caps.get(label, 1)
+
+        def take(candidates, target):
+            while candidates and len(chosen) < target:
+                index = min(range(len(candidates)),
+                            key=lambda i: (used[candidates[i][2]], candidates[i][0], candidates[i][1]))
+                _, fp, sid, key, _tier = candidates.pop(index)
+                if fp in chosen or used[sid] >= cap:
+                    continue
+                chosen.append(fp)
+                used[sid] += 1
+                selected_keys.setdefault(label, {})[fp] = key
+
+        take([row for row in rows if row[4] >= 2], limit_for)
+        # Top-up nodes may only fill a policy up to PUBLISH_MIN_FILL; they
+        # never displace a stable node or grow the feed on their own.
+        take([row for row in rows if row[4] < 2], min(limit_for, PUBLISH_MIN_FILL))
         picked[label] = chosen
 
     counts = {key: len(value) for key, value in picked.items()}

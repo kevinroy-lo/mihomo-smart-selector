@@ -1,6 +1,14 @@
 import unittest,base64,threading,http.server,urllib.parse as url,json,worker,os
 from worker import *
 from pools import *
+from pools import record as _record
+def record(source,e,service,ms,now):
+    # Publication requires a recent winning streak, so a single seeded success
+    # stands for a short stable history in fixtures.
+    _record(source,e,service,ms,now)
+    if service=='base' and isinstance(ms,(int,float)) and ms>0 and not (source or {}).get('level'):
+        for _ in range(4):
+            _record(source,e,service,ms,now)
 NOW=1800000000
 CFG={'sources':[{'url':'https://fixture.invalid/list'}]}
 P=[dict(type=k,server='192.0.2.1',name='香港',port=i+1000,password='test-only') for i,k in enumerate(('anytls','hysteria2','trojan'))]
@@ -9,9 +17,19 @@ class Fake:
     def __init__(self,*args):pass
     def probe(self,k,svc):return 50
     def close(self):pass
+def seed_stable(folder,now=NOW,samples=5):
+    """Seed state.json with a stable base history so tick() can publish."""
+    sid=ident(CFG['sources'][0]['url'])
+    state={'sources':{sid:{}},'nodes':{}}
+    for key in entries(RAW,sid):
+        e=state['nodes'].setdefault(key,{})
+        for _ in range(samples):
+            record(state['sources'][sid],e,'base',50,now)
+    (Path(folder)/'state.json').write_text(json.dumps(state))
 class Checks(unittest.TestCase):
     def test_dual(self):
         with tempfile.TemporaryDirectory() as d:
+            seed_stable(d)
             a=tick(Path(d),CFG,NOW,lambda _:RAW,Fake);self.assertEqual(a['total'],3)
             b=tick(Path(d),CFG,NOW+60,lambda _:RAW,Fake)
             b=tick(Path(d),CFG,NOW+120,lambda _:RAW,Fake)
@@ -23,6 +41,7 @@ class Checks(unittest.TestCase):
     def test_health_history_and_publication_manifest(self):
         with tempfile.TemporaryDirectory() as d:
             folder=Path(d)
+            seed_stable(folder)
             snap=tick(folder,CFG,NOW,lambda _:RAW,Fake)
             self.assertIsNotNone(snap)
             manifest=json.loads((folder/'publication.json').read_text())
@@ -291,6 +310,7 @@ class Checks(unittest.TestCase):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as d:
             folder=Path(d);managed=folder/'managed';managed.mkdir()
+            seed_stable(folder)
             (managed/'policies.json').write_text(json.dumps({'policies':DEFAULT_POLICIES}))
             (managed/'run-request.json').write_text('{"policy_id":"ALL"}')
             with patch('worker.apply_jobs',wraps=apply_jobs) as measured:
