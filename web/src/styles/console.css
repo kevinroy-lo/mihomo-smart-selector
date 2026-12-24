@@ -898,13 +898,15 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* Selected tab: neutral tint + ink text; only the small dot carries the accent. */
   .mobile-navigation-capsule button.active {
-    background: var(--soft);
-    color: var(--accent);
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+    color: var(--text);
     font-weight: 650;
   }
   .mobile-navigation-capsule button.current-section:not(.active) {
-    color: var(--accent);
+    color: var(--text);
+    font-weight: 600;
   }
   .mobile-more-sheet {
     position: fixed;
@@ -957,9 +959,9 @@
     font-size: 13px;
   }
   .mobile-navigation-menu button.active {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
-    background: var(--soft);
+    color: var(--text);
+    border-color: color-mix(in srgb, var(--text) 20%, var(--line));
+    background: color-mix(in srgb, var(--text) 8%, var(--surface));
     font-weight: 600;
   }
   .mobile-navigation-menu .mobile-signout {

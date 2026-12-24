@@ -18,6 +18,28 @@ test('mobile shell: bottom navigation, more sheet and touch targets', async ({ p
     'page',
   )
 
+  // The selected tab stays neutral: ink text, no accent-coloured fill.
+  const tabColors = await page.evaluate(() => {
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--accent)'
+    document.body.append(probe)
+    const accent = getComputedStyle(probe).color
+    probe.remove()
+    const style = getComputedStyle(
+      document.querySelector('.mobile-navigation-capsule button.active'),
+    )
+    return { accent, color: style.color, background: style.backgroundColor }
+  })
+  expect(tabColors.color).not.toBe(tabColors.accent)
+  // Chromium may serialise color-mix() as rgba(...) or color(srgb ... / alpha).
+  const bg = tabColors.background
+  const alpha = bg.startsWith('rgba(')
+    ? parseFloat(bg.split(',')[3])
+    : bg.includes('/')
+      ? parseFloat(bg.split('/')[1])
+      : 1
+  expect(alpha).toBeLessThan(0.2)
+
   const more = nav.getByRole('button', { name: '更多工具', exact: true })
   await more.click()
   const sheet = page.getByRole('dialog', { name: '更多工具' })

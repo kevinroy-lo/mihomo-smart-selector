@@ -135,7 +135,8 @@ html.dialog-open {
     transform var(--dur-base) var(--ease-out);
 }
 
-.mobile-navigation-capsule button.active::after {
+.mobile-navigation-capsule button.active::after,
+.mobile-navigation-capsule button.current-section::after {
   opacity: 1;
   transform: scale(1);
 }
