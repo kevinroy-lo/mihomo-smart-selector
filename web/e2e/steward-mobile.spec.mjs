@@ -95,6 +95,47 @@ test('mobile source cards expose labelled actions and a loading placeholder', as
   }
 })
 
+test('Open-Box disabled subscriptions are visible read-only and filterable', async ({ page }) => {
+  await page.route('**/api/v1/subscriptions/sources', async (route) => {
+    const response = await route.fetch()
+    const body = await response.json()
+    body.sources.push({
+      id: 'openbox:disabled-demo',
+      name: 'Open-Box 停用来源',
+      host: 'disabled.example.net',
+      kind: 'openbox-sub',
+      enabled: false,
+      readonly: true,
+      stats: {
+        At: 100,
+        Next: 200,
+        Until: 0,
+        Errors: 0,
+        Candidates: 4,
+        Healthy: 0,
+        Tested: 4,
+        Failed: 4,
+        Refresh: 0,
+      },
+    })
+    await route.fulfill({ response, json: body })
+  })
+  await page.goto('/#/subscriptions')
+  const readonly = page.locator('.source-card').filter({ hasText: 'Open-Box 停用来源' })
+  await expect(readonly).toBeVisible()
+  await expect(readonly).toContainText('Open-Box 停用（只读）')
+  await expect(readonly).toContainText('已测速 4 个，全部失败')
+  await expect(readonly.locator('.source-actions')).toHaveCount(0)
+
+  await page.getByRole('button', { name: /需关注/ }).click()
+  await expect(page.locator('.source-card')).toHaveCount(1)
+  await expect(page.locator('.source-card')).toContainText('Open-Box 停用来源')
+
+  await page.getByRole('button', { name: /已停用/ }).click()
+  await expect(page.locator('.source-card')).toHaveCount(1)
+  await expect(page.locator('.source-card')).toContainText('Open-Box 停用来源')
+})
+
 test('drawer keeps errors inline and returns focus when dismissed', async ({ page }) => {
   await page.goto('/#/subscriptions')
   const trigger = page.getByRole('button', { name: '添加订阅', exact: true })

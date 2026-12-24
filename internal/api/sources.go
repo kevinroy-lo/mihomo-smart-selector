@@ -39,6 +39,21 @@ type sourceAction struct {
 	Enabled                         *bool
 }
 type sourceStats struct{ At, Next, Until, Errors, Candidates, Healthy, Refresh int64 }
+type sourceSubscription struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Host       string `json:"host"`
+	Enabled    bool   `json:"enabled"`
+	NodeCount  int64  `json:"nodeCount"`
+	Candidates int64  `json:"candidates"`
+	Healthy    int64  `json:"healthy"`
+	Tested     int64  `json:"tested"`
+	Failed     int64  `json:"failed"`
+}
+type sourceRow struct {
+	sourceStats
+	Subscriptions []sourceSubscription `json:"subscriptions"`
+}
 
 func validSource(raw string) bool {
 	u, err := url.ParseRequestURI(raw)
@@ -217,12 +232,13 @@ func (s *Server) manageSources(w http.ResponseWriter, r *http.Request) {
 	}
 	var stat struct {
 		Revision string
-		Rows     map[string]sourceStats
+		Rows     map[string]sourceRow
 	}
 	b, _ := os.ReadFile(filepath.Join(root, "summary.json"))
 	json.Unmarshal(b, &stat)
 	rev := fmt.Sprintf("%x", sha256.Sum256(raw))
 	rows := []map[string]any{}
+	readonly := []map[string]any{}
 	for _, x := range c.Sources {
 		u, err := url.Parse(x.URL)
 		if err != nil {
@@ -231,9 +247,25 @@ func (s *Server) manageSources(w http.ResponseWriter, r *http.Request) {
 		}
 		row := map[string]any{"id": x.ID, "name": x.Name, "host": u.Hostname(), "kind": x.Kind, "enabled": x.Enabled}
 		if v, ok := stat.Rows[x.ID]; ok && stat.Revision == rev && x.Enabled {
-			row["stats"] = v
+			row["stats"] = v.sourceStats
+			// Open-Box subscriptions disabled in Open-Box are still read by
+			// Steward; list them read-only so the panel can flag the ones with
+			// no usable node instead of hiding them.
+			for _, sub := range v.Subscriptions {
+				if sub.Enabled || sub.ID == "" {
+					continue
+				}
+				readonly = append(readonly, map[string]any{
+					"id": "openbox:" + sub.ID, "name": sub.Name, "host": sub.Host,
+					"kind": "openbox-sub", "enabled": false, "readonly": true,
+					"stats": map[string]any{"At": v.At, "Next": v.Next, "Until": v.Until, "Errors": 0,
+						"Candidates": sub.Candidates, "Healthy": sub.Healthy, "Tested": sub.Tested,
+						"Failed": sub.Failed, "Refresh": 0},
+				})
+			}
 		}
 		rows = append(rows, row)
 	}
+	rows = append(rows, readonly...)
 	json.NewEncoder(w).Encode(map[string]any{"revision": rev, "sources": rows, "pending": rev != stat.Revision})
 }

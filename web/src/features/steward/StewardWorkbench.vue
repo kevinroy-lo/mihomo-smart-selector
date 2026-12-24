@@ -287,12 +287,14 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
               v-for="source in filteredSources"
               :key="source.id"
               class="source-card"
+              :class="{ readonly: source.readonly }"
             >
               <header
                 ><span class="source-icon"><Rss :size="18" /></span
                 ><div class="source-title"
                   ><strong>{{ source.name }}</strong
-                  ><small>{{ source.host }}</small></div
+                  ><small v-if="source.readonly">{{ source.host }} · Open-Box 停用（只读）</small
+                  ><small v-else>{{ source.host }}</small></div
                 ><span
                   class="status-chip"
                   :class="
@@ -305,6 +307,7 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
                   ><i />{{ status(source) }}</span
                 >
                 <div
+                  v-if="!source.readonly"
                   class="source-actions"
                   role="group"
                   :aria-label="`${source.name} 操作`"
@@ -347,7 +350,7 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
                   </button>
                 </div>
               </header>
-              <template v-if="source.stats && source.enabled">
+              <template v-if="source.stats && (source.enabled || source.readonly)">
                 <div class="source-reading"
                   ><span
                     >基础检测 <b>{{ source.stats.Healthy }}</b> /
@@ -375,11 +378,29 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
                   class="muted-text"
                   >上次拉取 {{ formatTime(source.stats.At) }}</small
                 >
+                <small
+                  v-if="source.readonly && source.stats.Healthy === 0"
+                  class="warning-text"
+                  >{{
+                    source.stats.Candidates === 0
+                      ? '未解析到节点'
+                      : source.stats.Tested === 0
+                        ? '等待分批测速'
+                        : `已测速 ${source.stats.Tested} 个，全部失败`
+                  }}</small
+                >
               </template>
               <p
                 v-else
                 class="source-note"
-                >{{ source.enabled ? '等待后台同步与分批测速' : '已保留地址，暂不参与筛选' }}</p
+                >{{
+                  source.readonly
+                    ? '由 Open-Box 管理，Steward 只读读取并参与测速'
+                    : source.enabled
+                      ? '等待后台同步与分批测速'
+                      : '已保留地址，暂不参与筛选'
+                }}</p
+              >
               >
             </article>
           </div>

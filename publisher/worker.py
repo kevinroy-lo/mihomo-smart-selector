@@ -584,27 +584,43 @@ def openbox_catalog(spec, now):
     subscriptions=[
         item for item in subscriptions
         if isinstance(item,dict)
+        and item.get('enabled',True) is False
         and str(item.get('name') or '').strip().lower() not in OPENBOX_PUBLIC_SOURCE_NAMES
         and item.get('name') not in ('NodeSteward高可用','SubsCheckPro精选')
     ]
-    # Open-Box's enabled flag controls whether its kernel loads the
-    # subscription. Steward intentionally reads disabled records too, so
-    # the kernel can stay small while Steward keeps the managed sources.
+    # Only Open-Box-disabled records are Steward inputs. Open-Box-enabled
+    # subscriptions remain owned by Open-Box's kernel and probe allocation.
     def load(item):
         try:
-            return _openbox_subscription_nodes(client,base,item)
+            return item,_openbox_subscription_nodes(client,base,item)
         except Exception as exc:
             print('Open-Box subscription refresh failed:',type(exc).__name__,flush=True)
-            return []
-    out=[]
+            return item,[]
+    def describe(item,nodes):
+        key=str(item.get('id') or item.get('name') or '').strip()
+        source_url=_subscription_source_url(item)
+        host=url.urlsplit(source_url).hostname if source_url else ''
+        return key,dict(id=key,name=str(item.get('name') or key).strip(),
+                        enabled=item.get('enabled',True) is not False,host=host or '本地内容',
+                        nodeCount=len(nodes))
+    out={};attribution={};meta={};sid=ident(spec['url'])
     # Source-level concurrency keeps the first post-migration refresh below
     # the worker's tick interval without flooding the low-power router.
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for parsed in pool.map(load,subscriptions):
-            out.extend(parsed)
+        for item,parsed in pool.map(load,subscriptions):
+            key,info=describe(item,parsed)
+            if not key:continue
+            meta[key]=info
+            if not parsed:continue
+            try:
+                sub=entries(yaml.safe_dump({'proxies':parsed},allow_unicode=True,sort_keys=False).encode(),sid)
+            except ValueError:
+                continue
+            for node_key in sub:attribution[node_key]=key
+            out.update(sub)
+            meta[key]['nodeCount']=len(sub)
     if not out:raise ValueError('Open-Box produced no convertible subscription nodes')
-    payload=yaml.safe_dump({'proxies':out},allow_unicode=True,sort_keys=False).encode()
-    return entries(payload,ident(spec['url']))
+    return out,attribution,meta
 
 def catalog(cfg,state,now,get=fetch):
     live={};sources=state['sources'];active=set()
@@ -616,7 +632,7 @@ def catalog(cfg,state,now,get=fetch):
         if spec.get('kind')=='openbox' or str(spec.get('id','')).lower().startswith('openbox') or str(spec.get('name','')).lower().startswith('open-box'):
             if now>=s.get('next',0):
                 try:
-                    parsed=openbox_catalog(spec,now)
+                    parsed,attribution,subscriptions=openbox_catalog(spec,now)
                     previous=s.get('cache',{})
                     if len(previous)>=40 and len(parsed)<max(10,len(previous)//4):
                         digest=ident(sorted(parsed))
@@ -627,7 +643,8 @@ def catalog(cfg,state,now,get=fetch):
                         if s['small_catalog_count']<3:
                             raise ValueError('Open-Box refresh returned an unexpectedly small catalog')
                     s.pop('small_catalog_count',None);s.pop('small_catalog_digest',None)
-                    s.update(cache=parsed,at=now,next=now+3600,errors=0)
+                    s.update(cache=parsed,at=now,next=now+3600,errors=0,
+                             subscriptions=subscriptions,subscription_nodes=attribution)
                 except Exception as exc:
                     s['errors']=s.get('errors',0)+1
                     s['next']=now+min(3600,60*2**min(5,s['errors']-1))
@@ -1083,9 +1100,33 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
             if not spec.get('enabled',True):continue
             sid=ident(spec['url']); s=state['sources'][sid]
             selected=[k for k in s.get('cache',{}) if k in nodes]
-            rows[spec['id']]=dict(at=s.get('at',0),next=s.get('next',0),until=s.get('until',0),
+            healthy=sum(1 for k in selected if not s.get('level') and current_base(s,state['nodes'][k],now))
+            row: dict = dict(at=s.get('at',0),next=s.get('next',0),until=s.get('until',0),
                 errors=s.get('errors',0),candidates=len(selected),refresh=s.get('refresh',0),
-                healthy=sum(1 for k in selected if not s.get('level') and current_base(s,state['nodes'][k],now)))
+                healthy=healthy)
+            subscriptions=s.get('subscriptions') or {}
+            if subscriptions:
+                # Per Open-Box subscription breakdown: the panel lists the
+                # subscriptions that are disabled in Open-Box read-only and
+                # flags the ones that yield no usable node.
+                owner=s.get('subscription_nodes') or {}
+                counts={}
+                for k in selected:
+                    key=owner.get(k)
+                    if not key:continue
+                    item=counts.setdefault(key,[0,0,0])
+                    item[0]+=1
+                    evidence=state['nodes'].get(k,{})
+                    attempts=health_summary(evidence,'base').get('attempts',0)
+                    if attempts:item[2]+=1
+                    if not s.get('level') and current_base(s,evidence,now):item[1]+=1
+                row['subscriptions']=[dict(id=v.get('id'),name=v.get('name'),host=v.get('host',''),
+                        enabled=bool(v.get('enabled')),nodeCount=v.get('nodeCount',0),
+                        candidates=counts.get(key,[0,0,0])[0],healthy=counts.get(key,[0,0,0])[1],
+                        tested=counts.get(key,[0,0,0])[2],
+                        failed=max(0,counts.get(key,[0,0,0])[2]-counts.get(key,[0,0,0])[1]))
+                    for key,v in subscriptions.items()]
+            rows[spec['id']]=row
         atomic(folder/'summary.json',dict(revision=cfg['_revision'],rows=rows))
     try:
         selection=None

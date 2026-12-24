@@ -50,7 +50,13 @@ export function useStewardWorkbench() {
   const issues = computed(() =>
     sources.value.filter((source) => {
       const stats = source.stats
-      return !!stats?.Errors || (!!stats && stats.Candidates > 0 && stats.Healthy === 0)
+      if (!stats) return false
+      if (stats.Errors || stats.Candidates === 0) return true
+      // For Open-Box rows, an untested catalog is waiting rather than failed.
+      if (source.readonly && stats.Tested !== undefined) {
+        return stats.Tested > 0 && stats.Healthy === 0
+      }
+      return stats.Candidates > 0 && stats.Healthy === 0
     }),
   )
   const filteredSources = computed(() =>
@@ -483,6 +489,13 @@ export function useStewardWorkbench() {
     })
   }
   function status(source: Source) {
+    if (source.readonly) {
+      if (source.stats?.Errors) return '更新失败'
+      if (!source.stats?.At) return '等待检测'
+      if (source.stats.Candidates === 0) return '需关注'
+      if (source.stats.Tested === 0) return '等待检测'
+      return source.stats.Healthy > 0 ? '可用' : '需关注'
+    }
     if (!source.enabled) return '已停用'
     if (source.stats?.Errors) return '更新失败'
     if (!source.stats?.At) return '等待检测'

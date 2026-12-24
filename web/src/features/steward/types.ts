@@ -7,6 +7,8 @@ export type SourceStats = {
   Errors: number
   Healthy: number
   Candidates: number
+  Tested?: number
+  Failed?: number
 }
 
 export type Source = {
@@ -14,6 +16,9 @@ export type Source = {
   name: string
   host: string
   enabled: boolean
+  kind?: string
+  /** Open-Box subscriptions are listed for visibility only; edit them in Open-Box. */
+  readonly?: boolean
   stats?: SourceStats
 }
 
