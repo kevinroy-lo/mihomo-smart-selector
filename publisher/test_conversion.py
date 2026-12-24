@@ -76,6 +76,16 @@ class Conversion(unittest.TestCase):
             elif kind=='ss':self.assertEqual(base64.urlsafe_b64decode(u.username).decode(),'aes-128-gcm:'+PW)
             elif kind in ('http','socks5'):self.assertEqual((url.unquote(u.username),url.unquote(u.password)),('a:b',PW))
             else:self.assertEqual(url.unquote(u.username),PW);self.assertEqual(q['sni'],[row['server']])
+    def test_https_proxy_keeps_tls_hints(self):
+        ob={'type':'http','server':'192.0.2.1','server_port':443,'tag':'https-node',
+            'username':'u','password':'p',
+            'tls':{'enabled':True,'server_name':'sni.invalid','insecure':True}}
+        u=url.urlsplit(__import__('subgate_codec').outbound_to_uri(ob))
+        self.assertEqual((u.scheme,u.hostname,u.port),( 'https','192.0.2.1',443))
+        self.assertEqual(url.parse_qs(u.query),{'sni':['sni.invalid'],'peer':['sni.invalid'],'allowInsecure':['1']})
+        plain=dict(ob,tls={'enabled':False})
+        self.assertEqual(__import__('subgate_codec').outbound_to_uri(plain).split('#')[0],
+                         'http://u:p@192.0.2.1:443')
     def test_ambiguous(self):
         for p in [dict(V,tls='true'),dict(V,sni='other.invalid'),dict(V,udp='false'),dict(CASES[-1],password=123),dict(V,tls=False,**{'client-fingerprint':'chrome'})]:
             with self.assertRaises(ValueError):normalize(p)

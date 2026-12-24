@@ -102,7 +102,19 @@ def outbound_to_uri(ob):
         else:
             scheme = "socks5"
         address = "[" + host + "]" if ":" in host else host
-        return f"{scheme}://{auth}{address}:{port}#{name}"
+        # TLS HTTP proxies need the SNI and cert policy in the link: without
+        # them Shadowrocket verifies the certificate against the IP (often a
+        # shared/IP-only cert) and every delay test fails at TLS.
+        q = []
+        if tls.get("enabled"):
+            if sni:
+                q.append(("sni", sni))
+                if sni != host:
+                    q.append(("peer", sni))
+            if insecure:
+                q.append(("allowInsecure", "1"))
+        query = ("?" + urllib.parse.urlencode(q)) if q else ""
+        return f"{scheme}://{auth}{address}:{port}{query}#{name}"
 
     if kind == "shadowsocks":
         method = str(ob.get("method") or "")
