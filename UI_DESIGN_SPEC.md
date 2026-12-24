@@ -41,3 +41,10 @@
 ## 移动端
 
 - 375px 无横向滚动；卡片单列；按钮最小 44px 高；表格可横向滚动但外层不撑破视口
+- 底部导航 4 个主入口 + 「更多」弹层；弹层是原生 `<dialog>` 底部抽屉，条目 ≥ 52px 高
+- 表单错误显示在抽屉内（`role="alert"`），不要留在被遮住的页面上方
+- 图标按钮在 ≤760px 时补文字标签，四个来源操作等分一行
+- 所有非必要动效放在 `@media (prefers-reduced-motion: no-preference)` 内，减弱动效时过渡时长归零
+- 对话框统一使用 `AppDialog.vue`（原生 dialog：焦点陷阱、Escape、焦点归还、滚动锁定）
+
+详见 `docs/design/steward-mobile-experience.md`。

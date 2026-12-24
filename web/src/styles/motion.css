@@ -1,0 +1,182 @@
+/* Motion and dialog behaviour. Durations stay short; every effect is optional
+   and disappears under prefers-reduced-motion. */
+
+:root {
+  --ease-out: cubic-bezier(0.22, 0.8, 0.26, 1);
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+}
+
+html.dialog-open {
+  overflow: hidden;
+}
+
+/* Native modal dialog shell: focus trap, Escape and focus return come from the browser. */
+.app-dialog {
+  /* Top-layer dialogs still inherit pointer-events from their DOM ancestors
+     (the mobile nav wrapper sets none), so re-enable it explicitly. */
+  pointer-events: auto;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+}
+
+.app-dialog:not([open]) {
+  display: none;
+}
+
+.app-dialog::backdrop {
+  background: var(--overlay);
+  backdrop-filter: blur(3px);
+}
+
+.app-dialog[open] {
+  animation: dialog-in var(--dur-base) var(--ease-out);
+}
+
+.app-dialog[open]::backdrop {
+  animation: backdrop-in 180ms ease-out;
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--dialog-enter-y, 14px)) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* View change inside the Steward workbench */
+.view-enter-active,
+.view-leave-active {
+  transition:
+    opacity var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.view-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.view-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+/* Loading placeholder */
+.skeleton {
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--surface-muted) 0%,
+    var(--soft) 50%,
+    var(--surface-muted) 100%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes skeleton-sweep {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* Mobile bottom navigation: the active pill grows in from the icon centre. */
+.mobile-navigation-capsule button {
+  position: relative;
+  transition:
+    color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease;
+}
+
+.mobile-navigation-capsule button svg {
+  transition: transform var(--dur-base) var(--ease-out);
+}
+
+.mobile-navigation-capsule button:active svg {
+  transform: scale(0.9);
+}
+
+.mobile-navigation-capsule button.active svg {
+  transform: translateY(-1px) scale(1.06);
+}
+
+.mobile-navigation-capsule button::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0;
+  transform: scale(0.4);
+  transition:
+    opacity var(--dur-fast) ease,
+    transform var(--dur-base) var(--ease-out);
+}
+
+.mobile-navigation-capsule button.active::after {
+  opacity: 1;
+  transform: scale(1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .source-card,
+  .policy-card,
+  .publish-card {
+    transition:
+      border-color var(--dur-fast) ease,
+      box-shadow var(--dur-base) ease,
+      transform var(--dur-base) var(--ease-out);
+  }
+
+  .steward-workbench button:not(:disabled):active,
+  .shell button:not(:disabled):active {
+    transform: scale(0.985);
+  }
+
+  .steward-workbench button,
+  .shell button {
+    transition:
+      background-color var(--dur-fast) ease,
+      border-color var(--dur-fast) ease,
+      color var(--dur-fast) ease,
+      transform var(--dur-fast) var(--ease-out);
+  }
+
+  .steward-workbench progress,
+  .source-card progress {
+    transition: value 320ms ease;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -32,6 +32,7 @@ import { useAppearance } from './features/settings/useAppearance'
 import AsyncPanel from './shared/components/AsyncPanel.vue'
 import { provideUnsavedChanges } from './app/unsavedChanges'
 import ProjectVersion from './shared/components/ProjectVersion.vue'
+import AppDialog from './shared/components/AppDialog.vue'
 const panels = {
   subscriptions: () => import('./features/subscriptions/SubscriptionPage.vue'),
   governance: () => import('./features/governance/GovernancePage.vue'),
@@ -356,38 +357,59 @@ const stewardMode = computed<WorkbenchMode>(() => {
           <span>{{ t('更多') }}</span>
         </button>
       </nav>
-      <div
-        v-if="mobileAdvancedOpen"
-        class="mobile-navigation-menu"
-        role="menu"
+      <AppDialog
+        class="mobile-more-sheet"
+        :open="mobileAdvancedOpen"
+        aria-labelledby="mobile-more-title"
+        @close="mobileAdvancedOpen = false"
       >
-        <button
-          v-for="item in advancedNav"
-          :key="item.id"
-          type="button"
-          role="menuitem"
-          :class="{ active: page === item.id }"
-          @click="navigateTo(item.id)"
+        <header class="mobile-more-header">
+          <h2 id="mobile-more-title">{{ t('更多工具') }}</h2>
+          <button
+            type="button"
+            class="mobile-more-close"
+            :aria-label="t('关闭面板')"
+            @click="mobileAdvancedOpen = false"
+          >
+            <X
+              :size="18"
+              aria-hidden="true"
+            />
+          </button>
+        </header>
+        <div
+          class="mobile-navigation-menu"
+          role="menu"
+          :aria-label="t('更多工具')"
         >
-          <component
-            :is="item.icon"
-            :size="17"
-            aria-hidden="true"
-          />
-          <span>{{ t(item.label) }}</span>
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          class="mobile-signout"
-          @click="signOut"
-        >
-          <X
-            :size="17"
-            aria-hidden="true"
-          /><span>{{ t('退出登录') }}</span>
-        </button>
-      </div>
+          <button
+            v-for="item in advancedNav"
+            :key="item.id"
+            type="button"
+            role="menuitem"
+            :class="{ active: page === item.id }"
+            @click="navigateTo(item.id)"
+          >
+            <component
+              :is="item.icon"
+              :size="18"
+              aria-hidden="true"
+            />
+            <span>{{ t(item.label) }}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            class="mobile-signout"
+            @click="signOut"
+          >
+            <X
+              :size="18"
+              aria-hidden="true"
+            /><span>{{ t('退出登录') }}</span>
+          </button>
+        </div>
+      </AppDialog>
     </div>
 
     <main

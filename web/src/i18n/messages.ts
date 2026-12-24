@@ -327,6 +327,7 @@ export const en = {
   高级工具: 'Advanced tools',
   更多: 'More',
   更多工具: 'More tools',
+  关闭面板: 'Close panel',
   节点与订阅管理: 'Node and subscription management',
   订阅: 'Subscriptions',
   策略: 'Policies',

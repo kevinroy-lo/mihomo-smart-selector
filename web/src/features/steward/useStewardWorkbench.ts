@@ -23,6 +23,7 @@ export function useStewardWorkbench() {
   const poolBoard = ref<PoolBoard>()
   const feed = ref<FeedSummary>()
   const loading = ref(false)
+  const loaded = ref(false)
   const saving = ref(false)
   const fault = ref('')
   const notice = ref('')
@@ -118,9 +119,11 @@ export function useStewardWorkbench() {
           : '读取 Steward 状态失败，请稍后重试。'
     } finally {
       loading.value = false
+      loaded.value = true
     }
   }
   function resetSource(source?: Source) {
+    fault.value = ''
     editingSource.value = source
     sourceDraft.name = source?.name || ''
     sourceDraft.url = ''
@@ -145,6 +148,7 @@ export function useStewardWorkbench() {
       return
     sourceDrawer.value = false
     editingSource.value = undefined
+    fault.value = ''
   }
   function confirmAction(title: string, message: string) {
     return new Promise<boolean>((resolve) => {
@@ -224,6 +228,7 @@ export function useStewardWorkbench() {
           custom_targets: [...(policy.custom_targets || [])].map((target) => ({ ...target })),
         }
       : initialPolicy()
+    fault.value = ''
     Object.assign(policyDraft, next)
     editingPolicyId.value = policy?.id || ''
     policyDrawer.value = true
@@ -284,6 +289,7 @@ export function useStewardWorkbench() {
       return
     policyDrawer.value = false
     editingPolicyId.value = ''
+    fault.value = ''
   }
   async function removePolicy(id: string) {
     if (!policyBoard.value || id === 'ALL') return
@@ -505,6 +511,7 @@ export function useStewardWorkbench() {
     poolBoard,
     feed,
     loading,
+    loaded,
     saving,
     fault,
     notice,

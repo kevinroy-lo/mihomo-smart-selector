@@ -71,7 +71,7 @@ test('Steward workbench reads and writes the isolated feed contract', async ({
 
   await page.goto('/#/policies')
   await expect(page.getByRole('heading', { name: '策略测速', exact: true })).toBeVisible()
-  await expect(page.locator('.policy-card')).toHaveCount(8)
+  await expect(page.locator('.policy-card')).toHaveCount(9)
   await page.getByRole('button', { name: '新建策略', exact: true }).click()
   const policyDialog = page.locator('.steward-drawer[aria-labelledby="policy-drawer-title"]')
   await expect(policyDialog).toBeVisible()
