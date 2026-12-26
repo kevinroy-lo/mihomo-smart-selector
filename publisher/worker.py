@@ -2,7 +2,7 @@ import os, time, json, secrets, tempfile, subprocess, fcntl, hashlib, ipaddress,
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from pools import SERVICES, normalize, ident, proxy_ident, publish, publish_with_policies_details, current_base, due, record, rank, _rank_for, valid, health_summary
+from pools import BREAKER_WINDOW, SERVICES, normalize, ident, proxy_ident, publish, publish_with_policies_details, current_base, due, record, rank, _rank_for, valid, health_summary
 import re, http.cookiejar
 from formats import parse_payload, singbox_outbound
 TARGETS={'base':('https://www.gstatic.com/generate_204',204),'youtube':('https://www.youtube.com/generate_204',204),'spotify':('https://open.spotify.com/',200),'chatgpt':('https://chatgpt.com/',200),'gemini':('https://gemini.google.com/',200),'claude':('https://claude.ai/robots.txt',200)}
@@ -711,10 +711,91 @@ def catalog(cfg,state,now,get=fetch):
     state['nodes']={k:v for k,v in state['nodes'].items() if k in live}
     return live
 
+def _exploration_swaps(nodes, state, now, jobs, regional_successes):
+    """Return (index to defer, new key) pairs. Never mutate the baseline plan."""
+    sources, evidence = state['sources'], state['nodes']
+    service_count = sum(target != 'base' for _, target in jobs)
+    slots = min(2, service_count - 4)
+    if slots <= 0:
+        return []
+    # A first/failed check has no useful evidence to lend. Defer the freshest
+    # successes first; an unrefreshed result automatically ages out of lending.
+    donors = []
+    pending = Counter()
+    for index, (key, target) in enumerate(jobs):
+        if target == 'base':
+            pending[nodes[key][0]] += 1
+            continue
+        e = evidence[key]
+        if valid(e, target, now) and not e[target].get('fail'):
+            age = now - e[target]['at']
+            if age <= 1800:
+                donors.append((age, index))
+    if not donors:
+        return []
+
+    # Leave breaker headroom even if every planned base check fails. Never
+    # borrow a recovery turn or advance a failed candidate's retry deadline.
+    room = {}
+    for sid, source in sources.items():
+        if source.get('level') or source.get('until', 0) > now:
+            continue
+        failures = 0
+        for success in reversed(source.get('window', [])):
+            if success:
+                break
+            failures += 1
+        room[sid] = BREAKER_WINDOW - 1 - failures - pending[sid]
+
+    scheduled = {key for key, _ in jobs}
+    used, candidates = set(), []
+    firsts = Counter()
+    for key, (sid, proxy, region) in nodes.items():
+        e = evidence[key]
+        tested = (e.get('base') or e.get('samples') or e.get('recent', {}).get('base')
+                  or e.get('metrics', {}).get('base', {}).get('attempts'))
+        if tested or key in scheduled:
+            used.add(proxy_ident(proxy))
+            if key in scheduled and not tested:
+                firsts[sid] += 1
+        elif room.get(sid, 0) > 0:
+            candidates.append((key, sid, str(region or '').upper(), proxy_ident(proxy)))
+    if not candidates:
+        return []
+
+    # Rotate ties even when only one service slot can be borrowed. Leave one
+    # opportunity every fifth minute for the large unclassified catalog.
+    minute = now // 60
+    order = sorted(room)
+    turn = {sid: (i - minute) % len(order) for i, sid in enumerate(order)}
+    coverage = regional_successes.copy()
+    swaps = []
+    # At equal age preserve the original scheduler's higher-priority checks.
+    for _, index in sorted(donors, key=lambda pair: (pair[0], -pair[1]))[:slots]:
+        prefer_unknown = not swaps and minute % 5 == 0
+
+        def priority(row):
+            key, sid, region, _ = row
+            return (firsts[sid], turn[sid], (not region) != prefer_unknown,
+                    coverage[region], key)
+
+        pick = min((row for row in candidates if room[row[1]] > 0 and row[3] not in used),
+                   key=priority, default=None)
+        if pick is None:
+            break
+        key, sid, region, fp = pick
+        swaps.append((index, key))
+        used.add(fp)
+        room[sid] -= 1
+        firsts[sid] += 1
+        coverage[region] += 1
+    return swaps
+
+
 def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False,probe_targets=None,target_regions=None):
     # Persist each source's turn so even a single slot per round makes progress.
     # Service probes are expensive; only rank-selected base-healthy nodes get
-    # them. Discovery resumes only while the shortlist is not full.
+    # them. Optional exploration runs after the baseline queues are drained.
     refresh,discover,tests={},{},{}
     out=[]
     ready=[]
@@ -963,6 +1044,27 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False,probe_targets
             start=(start+1)%len(borrow_groups)
         state['phase_turn']=(state.get('phase_turn',0)+1)%len(borrow_groups)
     state['scheduler']={'at':int(now),'budget':int(budget),**phase_counts}
+    mode = os.getenv('STEWARD_EXPLORATION', 'off').strip().lower()
+    if mode in ('shadow', 'on'):
+        summary = state['scheduler']
+        try:
+            swaps = _exploration_swaps(nodes, state, now, out, regional_successes + regional_scheduled)
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            # Optional planning must never suppress the original jobs.
+            summary['exploration'] = dict(mode=mode, proposed=0, applied=0, error=type(exc).__name__)
+            return out
+        applied = len(swaps) if mode == 'on' else 0
+        summary['exploration'] = dict(mode=mode, proposed=len(swaps), applied=applied)
+        if applied:
+            deferred = {index for index, _ in swaps}
+            out = [job for index, job in enumerate(out) if index not in deferred]
+            out.extend((key, 'base') for _, key in swaps)
+            for _, key in swaps:
+                source = state['sources'][nodes[key][0]]
+                source['service_next'] = True
+                source['base_turn'] = (source.get('base_turn', 0) + 1) % 5
+            summary['discovery'] += applied
+            summary['service'] -= applied
     return out
 
 def probe_proxy(p,name):
@@ -1137,6 +1239,9 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
                   probe_targets=custom_specs,target_regions=target_regions)
     if jobs: apply_jobs(nodes,state,now,jobs,engine,workers,custom_specs)
     atomic(file,state)
+    if 'exploration' in state.get('scheduler', {}):
+        # Log only aggregate scheduling counters, never identities or targets.
+        print('scheduler:', json.dumps(state['scheduler'], sort_keys=True), flush=True)
     if cfg.get('_revision'):
         rows={}
         for spec in cfg['sources']:

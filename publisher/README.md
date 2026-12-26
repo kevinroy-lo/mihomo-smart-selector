@@ -20,6 +20,30 @@ The worker must never publish an upstream raw node name after preview or
 node-share failure. Local content subscriptions and URL subscriptions use the
 same preview/share path.
 
+## Guarded first probes (HA V2, phase 1)
+
+`STEWARD_EXPLORATION` affects only automatic scheduling, after the manual batch.
+
+- `off` (default, also unknown values): original scheduler and state format.
+- `shadow`: calculate proposed swaps, execute only the original jobs. No second probe batch.
+- `on`: replace at most two successful service rechecks with previously untested
+  connections. Never remove a base job. Leave at least four service jobs when
+  borrowing, and only lend results with at least 30 minutes of validity left.
+
+Additional jobs exclude tested or already scheduled connection aliases, cooling
+and recovering sources, and sources too close to the failure breaker. Prefer
+sources with fewer first probes this tick, rotate ties by minute, and prefer
+underrepresented regions. Every fifth minute the first opportunity prefers an
+unclassified candidate in the selected source. Existing failure backoff,
+probe budget, workers, evidence expiry and publication gates are unchanged.
+
+In shadow/on, `state.json` → `scheduler.exploration` and the aggregate `scheduler:`
+log line show `mode`, `proposed`, `applied` and optionally an error class. Applied
+swaps are counted in `discovery`, not added to it again. They count scheduled
+attempts, not successes. Compare service availability, source breaker trips,
+actual first probes and worker duration before enabling. To revert, set `off`
+and restart only the Feed worker; never replace current evidence with stale state.
+
 ## Local verification
 
 Run from the repository root with the compatible Mihomo binary:
