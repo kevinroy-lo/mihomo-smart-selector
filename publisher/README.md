@@ -42,7 +42,10 @@ log line show `mode`, `proposed`, `applied` and optionally an error class. Appli
 swaps are counted in `discovery`, not added to it again. They count scheduled
 attempts, not successes. Compare service availability, source breaker trips,
 actual first probes and worker duration before enabling. To revert, set `off`
-and restart only the Feed worker; never replace current evidence with stale state.
+in the Feed environment and restart only that worker. With Docker Compose,
+quote `"off"` and recreate just the Feed service (`up -d --no-deps --no-build
+--pull never --force-recreate <feed-service>`); `restart` alone keeps the old
+environment. Verify the next publication; never restore stale probe state.
 
 ## Local verification
 
