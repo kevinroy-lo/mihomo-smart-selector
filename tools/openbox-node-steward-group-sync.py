@@ -107,10 +107,12 @@ def snapshot(before):
     with tempfile.NamedTemporaryFile(dir=BACKUP_DIR, delete=False) as f:
         tmp = pathlib.Path(f.name)
         try:
+            # Some NAS shares inherit owner execute bits even for mkstemp.
+            os.fchmod(f.fileno(), 0o600)
             f.write(body)
             f.flush()
             os.fsync(f.fileno())
-            if tmp.read_bytes() != body:
+            if tmp.read_bytes() != body or tmp.stat().st_mode & 0o777 != 0o600:
                 raise OSError('backup mismatch')
             os.link(tmp, path)  # refuse to clobber an earlier same-second backup
         finally:
