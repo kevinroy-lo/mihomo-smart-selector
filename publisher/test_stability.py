@@ -104,15 +104,19 @@ class Stability(unittest.TestCase):
     def test_phase_three_prefers_distinct_server_domains(self):
         nodes = {}
         state = {'nodes': {}, 'sources': {'a': {}}}
-        for i, key in enumerate(('one','two','three','four')):
-            # Names alone are deduplicated; distinct ports make the three
-            # same-server connections compete for real slots.
-            nodes[key] = ('a', dict(P[0], name=key, port=8440+i,
-                                    server='same.invalid' if i < 3 else 'other.invalid'), 'US')
+        for i, key in enumerate(('one','two','three','four','five','six','seven')):
+            # Names alone are deduplicated; distinct ports make same-server
+            # connections compete for real policy slots.
+            server = ('same.invalid' if i < 3 else
+                      'fourth.invalid' if key == 'seven' else
+                      'third.invalid' if key == 'six' else
+                      'backup.invalid')
+            nodes[key] = ('a', dict(P[0], name=key, port=8440+i, server=server), 'US')
             e = state['nodes'][key] = {}
-            for _ in range(5): record(state['sources']['a'], e, 'base', 50+i, NOW)
+            samples = [0, 0, 50, 50, 50] if key == 'five' else [50+i] * 5
+            for ms in samples: record(state['sources']['a'], e, 'base', ms, NOW)
         policies = [dict(id='ALL', name='全局高可用', region='', services=[],
-                         keep=3, per_source=3, batch_size=12, enabled=True)]
+                         keep=3, per_source=7, batch_size=12, enabled=True)]
         def pick(mode, live):
             with patch.dict('os.environ', STEWARD_HA_PHASES=mode):
                 _, selected = publish_with_policies_details(
@@ -121,16 +125,20 @@ class Stability(unittest.TestCase):
 
         self.assertEqual(pick('off', nodes), {'one', 'two', 'three'})
         selected = pick('on', nodes)
-        self.assertEqual(selected, {'one', 'two', 'four'})
-        self.assertEqual(len({fault_domain(nodes[key][1]) for key in selected}), 2)
+        self.assertEqual(selected, {'one', 'four', 'six'})
+        self.assertEqual(len({fault_domain(nodes[key][1]) for key in selected}), 3)
+        self.assertEqual(publish_tier(state['sources']['a'], state['nodes']['five'], NOW), 1)
         same_domain = {k: v for k, v in nodes.items()
                        if fault_domain(v[1]) == fault_domain(nodes['one'][1])}
         self.assertEqual(pick('on', same_domain), {'one', 'two', 'three'})
-        # Losing the three-node domain shrinks the selection; there is no
-        # unqualified backup promotion to fill the other two slots.
-        survivor = pick('on', {'four': nodes['four']})
-        self.assertEqual(survivor, {'four'})
-        self.assertEqual(len(survivor), 1)
+        two_stable = {'one': nodes['one'], 'two': nodes['two'], 'five': nodes['five']}
+        self.assertEqual(pick('on', two_stable), {'one', 'two'})
+        # The top-up tier is not promoted just to replace a larger shortfall.
+        with_topup = dict(same_domain, five=nodes['five'])
+        self.assertEqual(pick('on', with_topup), {'one', 'two', 'three'})
+        # With only one stable survivor, tier 1 may fill to the existing minimum of 2.
+        survivor = pick('on', {'four': nodes['four'], 'five': nodes['five']})
+        self.assertEqual(survivor, {'four', 'five'})
 
 
 

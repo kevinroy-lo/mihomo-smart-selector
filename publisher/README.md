@@ -49,7 +49,7 @@ environment. Verify the next publication; never restore stale probe state.
 
 ## HA V2 phases 2 and 3
 
-`STEWARD_HA_PHASES=on` enables both ranking and diversity. The existing tier and policy gates still apply. Within each tier, prefer the least represented source, then the least represented dial server, then lower HA scores (recent success, cumulative success, median latency, P90 and a Wilson lower bound). Reusing a server is allowed when necessary. A normalized server address does not establish exit IP or ASN independence. The default `off` preserves the previous ranking and selection; the phase 1 exploration switch is independent.
+`STEWARD_HA_PHASES=on` enables both ranking and diversity. The existing tier and policy gates still apply. Within each tier, prefer the least represented source, then the least represented dial server, then lower HA scores (recent success, cumulative success, median latency, P90 and a Wilson lower bound). Reusing a server is allowed when necessary. A normalized server address does not establish exit IP or ASN independence. Tier-1 nodes remain top-up only under the existing `PUBLISH_MIN_FILL` rule (default 2): after tier-2 selection, they are considered only while fewer than 2 nodes are selected. They do not fill a larger deficit to configured `keep` after tier-2 candidates are exhausted. Changing `STEWARD_HA_PHASES` requires recreating the Feed.
 
 The phase 2 grade (S, A, B, C, D) is audit metadata. It does not turn a node into a published node and does not lower any publication gate. Recreate the Feed after changing the variable, then verify a fresh publication, policy member equality and the three consumer endpoints.
 
