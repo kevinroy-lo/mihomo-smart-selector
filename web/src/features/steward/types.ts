@@ -1,4 +1,4 @@
-export type WorkbenchMode = 'subscriptions' | 'policies' | 'pool' | 'publish'
+export type WorkbenchMode = 'home' | 'sources' | 'policies' | 'pool' | 'publish'
 
 export type SourceStats = {
   At: number

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { t, translateMessage } from './i18n/index'
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, ref, watch, useTemplateRef } from 'vue'
 import {
+  House,
   Network,
   ScanLine,
   List,
@@ -34,7 +35,6 @@ import { provideUnsavedChanges } from './app/unsavedChanges'
 import ProjectVersion from './shared/components/ProjectVersion.vue'
 import AppDialog from './shared/components/AppDialog.vue'
 const panels = {
-  subscriptions: () => import('./features/subscriptions/SubscriptionPage.vue'),
   governance: () => import('./features/governance/GovernancePage.vue'),
   nodes: () => import('./features/node-catalog/NodeCatalog.vue'),
   history: () => import('./features/history/SwitchHistory.vue'),
@@ -77,23 +77,30 @@ const { palette, mode: appearanceMode, theme, toggleTheme } = useAppearance()
 const workspace = useTemplateRef<HTMLElement>('workspace')
 const navigation = [
   {
-    id: 'subscriptions',
-    label: '订阅源',
-    shortLabel: '订阅',
+    id: 'home',
+    label: '首页',
+    shortLabel: '首页',
+    description: '发布状态与来源概览',
+    icon: House,
+  },
+  {
+    id: 'sources',
+    label: '来源',
+    shortLabel: '来源',
     description: '管理 Steward 上游来源，统一进入策略测速和高可用发布',
     icon: Rss,
   },
   {
     id: 'policies',
     label: '策略测速',
-    shortLabel: '策略',
+    shortLabel: '测速',
     description: '按业务或地区分批验证节点，控制保留数量和来源宽度',
     icon: SlidersHorizontal,
   },
   {
     id: 'pool',
     label: '高可用节点',
-    shortLabel: '节点池',
+    shortLabel: '节点',
     description: '查看新鲜健康节点、延迟证据和所属策略',
     icon: Layers3,
   },
@@ -154,20 +161,21 @@ const navigation = [
     icon: Settings,
   },
 ] as const
-const primaryNav = navigation.filter((item) =>
-  ['subscriptions', 'policies', 'pool', 'publish'].includes(item.id),
-)
-const advancedNav = navigation.filter(
-  (item) => !['subscriptions', 'policies', 'pool', 'publish'].includes(item.id),
-)
+const primaryNav = navigation.slice(0, 5)
+const advancedNav = navigation.slice(5)
+watch(page, () => {
+  window.scrollTo(0, 0)
+  mobileAdvancedOpen.value = false
+})
 const mobileAdvancedOpen = ref(false)
 const currentPage = computed(
   () => navigation.find((item) => item.id === page.value) || navigation[0],
 )
-const stewardMode = computed<WorkbenchMode>(() => {
-  if (page.value === 'policies' || page.value === 'pool' || page.value === 'publish')
-    return page.value
-  return 'subscriptions'
+const stewardMode = computed<WorkbenchMode | undefined>(() => {
+  const id = page.value
+  if (id === 'home' || id === 'sources' || id === 'policies' || id === 'pool' || id === 'publish')
+    return id
+  return undefined
 })
 </script>
 
@@ -334,28 +342,6 @@ const stewardMode = computed<WorkbenchMode>(() => {
           />
           <span>{{ t(item.shortLabel) }}</span>
         </button>
-        <button
-          type="button"
-          :class="{
-            active: mobileAdvancedOpen,
-            'current-section': advancedNav.some((item) => item.id === page),
-          }"
-          :aria-expanded="mobileAdvancedOpen"
-          :aria-label="t('更多工具')"
-          @click="mobileAdvancedOpen = !mobileAdvancedOpen"
-        >
-          <X
-            v-if="mobileAdvancedOpen"
-            :size="19"
-            aria-hidden="true"
-          />
-          <MoreHorizontal
-            v-else
-            :size="19"
-            aria-hidden="true"
-          />
-          <span>{{ t('更多') }}</span>
-        </button>
       </nav>
       <AppDialog
         class="mobile-more-sheet"
@@ -364,6 +350,7 @@ const stewardMode = computed<WorkbenchMode>(() => {
         @close="mobileAdvancedOpen = false"
       >
         <header class="mobile-more-header">
+          <LanguageSelect class="sheet-language" />
           <h2 id="mobile-more-title">{{ t('更多工具') }}</h2>
           <button
             type="button"
@@ -427,7 +414,11 @@ const stewardMode = computed<WorkbenchMode>(() => {
               aria-hidden="true" /></span
           ><div>
             <h1>{{
-              page === 'connectivity' ? t('服务连通性测试') : translateMessage(currentPage.label)
+              page === 'home'
+                ? 'Node Steward'
+                : page === 'connectivity'
+                  ? t('服务连通性测试')
+                  : translateMessage(currentPage.label)
             }}</h1>
             <p class="page-description"
               >{{ translateMessage(currentPage.description)
@@ -440,7 +431,7 @@ const stewardMode = computed<WorkbenchMode>(() => {
           </div></div
         >
         <div class="header-actions"
-          ><LanguageSelect /><button
+          ><LanguageSelect class="desktop-language" /><button
             class="theme"
             :aria-label="theme === 'light' ? t('切换到深色主题') : t('切换到明亮主题')"
             @click="toggleTheme"
@@ -455,8 +446,17 @@ const stewardMode = computed<WorkbenchMode>(() => {
             /><span>{{
               t('{p0}主题', { p0: theme === 'light' ? t('深色') : t('明亮') })
             }}</span></button
-          ></div
-        >
+          ><button
+            type="button"
+            class="more-trigger"
+            :aria-expanded="mobileAdvancedOpen"
+            :aria-label="t('更多工具')"
+            aria-haspopup="dialog"
+            @click="mobileAdvancedOpen = true"
+            ><MoreHorizontal
+              :size="21"
+              aria-hidden="true" /></button
+        ></div>
       </header>
 
       <div
@@ -473,10 +473,9 @@ const stewardMode = computed<WorkbenchMode>(() => {
       >
 
       <StewardWorkbench
-        v-if="
-          page === 'subscriptions' || page === 'policies' || page === 'pool' || page === 'publish'
-        "
+        v-if="stewardMode"
         :initial-mode="stewardMode"
+        @navigate="navigateTo"
       />
       <AsyncPanel
         v-else-if="page === 'governance'"

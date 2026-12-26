@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { test, expect } from './fixtures.mjs'
 
-const workbenchRoutes = ['subscriptions', 'policies', 'pool', 'publish']
+const workbenchRoutes = ['home', 'sources', 'policies', 'pool', 'publish']
 
 async function api(page, endpoint, init = {}) {
   return page.evaluate(
@@ -44,11 +44,11 @@ test('Steward workbench reads and writes the isolated feed contract', async ({
     origin: process.env.MSS_E2E_BASE_URL,
   })
 
-  await page.goto('/#/subscriptions')
-  await expect(page.getByRole('heading', { name: '订阅源', exact: true })).toBeVisible()
+  await page.goto('/#/sources')
+  await expect(page.getByRole('heading', { name: '来源', exact: true })).toBeVisible()
   await expect(page.locator('.source-card')).toHaveCount(1)
 
-  await page.getByRole('button', { name: '添加订阅', exact: true }).click()
+  await page.getByRole('button', { name: '添加来源', exact: true }).click()
   const sourceDialog = page.getByRole('dialog', { name: '添加订阅源' })
   await expect(sourceDialog).toBeVisible()
   await sourceDialog.getByLabel('订阅名称').fill('E2E 第二来源')
@@ -122,11 +122,9 @@ test('Steward workbench reads and writes the isolated feed contract', async ({
   await page.goto('/#/publish')
   await expect(page.getByRole('heading', { name: '发布到 Open-Box', exact: true })).toBeVisible()
   const openboxCard = page.locator('.publish-card').filter({ hasText: 'Open-Box' })
-  await openboxCard.getByRole('button', { name: '复制订阅地址', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('Open-Box 订阅地址已复制')
-  await expect
-    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toBe('http://192.168.1.100:8090/sub/v1/openbox/e2e-openbox-key-012345678901234567890123')
+  await expect(openboxCard).toContainText('已发布给 Open-Box')
+  await expect(page.getByText('小火箭', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '复制订阅地址', exact: true })).toHaveCount(0)
 
   await page.setViewportSize({ width: 1440, height: 1000 })
   for (const route of workbenchRoutes) {

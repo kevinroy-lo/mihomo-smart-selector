@@ -3,16 +3,16 @@
 :root,
 .theme-sample {
   color-scheme: light;
-  --bg: #f4f3ee;
+  --bg: #f4f2ec;
   --surface: #ffffff;
   --surface-muted: #fafaf7;
-  --line: #e1e4dd;
+  --line: #e3e1d8;
   --control-border: #cbd2c9;
-  --text: #19231e;
-  --muted: #5a665f;
+  --text: #16211c;
+  --muted: #5c6862;
   --soft: #eaf0eb;
-  --accent: #2f8b63;
-  --primary: #1d2b24;
+  --accent: #117a52;
+  --primary: #1b2a23;
   --primary-hover: #2b3c32;
   --on-primary: #ffffff;
   --nav-surface: #1d2a24;

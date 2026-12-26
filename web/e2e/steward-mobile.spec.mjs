@@ -10,10 +10,10 @@ async function clearRunRequest() {
 
 test('mobile shell: bottom navigation, more sheet and touch targets', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
-  await page.goto('/#/subscriptions')
+  await page.goto('/#/sources')
   const nav = page.locator('.mobile-navigation nav')
   await expect(nav.getByRole('button')).toHaveCount(5)
-  await expect(nav.getByRole('button', { name: '订阅源', exact: true })).toHaveAttribute(
+  await expect(nav.getByRole('button', { name: '来源', exact: true })).toHaveAttribute(
     'aria-current',
     'page',
   )
@@ -40,7 +40,10 @@ test('mobile shell: bottom navigation, more sheet and touch targets', async ({ p
       : 1
   expect(alpha).toBeLessThan(0.2)
 
-  const more = nav.getByRole('button', { name: '更多工具', exact: true })
+  const more = page
+    .getByRole('button', { name: '更多工具', exact: true })
+    .filter({ visible: true })
+    .first()
   await more.click()
   const sheet = page.getByRole('dialog', { name: '更多工具' })
   await expect(sheet).toBeVisible()
@@ -65,7 +68,7 @@ test('mobile shell: bottom navigation, more sheet and touch targets', async ({ p
   await expect(sheet).toBeHidden()
 
   // No horizontal overflow with the sheet open.
-  await page.goto('/#/subscriptions')
+  await page.goto('/#/sources')
   await more.click()
   const widths = await page.evaluate(() => ({
     viewport: window.innerWidth,
@@ -76,7 +79,7 @@ test('mobile shell: bottom navigation, more sheet and touch targets', async ({ p
 
 test('mobile source cards expose labelled actions and a loading placeholder', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
-  await page.goto('/#/subscriptions')
+  await page.goto('/#/sources')
   const card = page.locator('.source-card').first()
   await expect(card).toBeVisible()
   for (const label of ['编辑', '更新', '停用', '删除']) {
@@ -120,7 +123,7 @@ test('Open-Box disabled subscriptions are visible read-only and filterable', asy
     })
     await route.fulfill({ response, json: body })
   })
-  await page.goto('/#/subscriptions')
+  await page.goto('/#/sources')
   const readonly = page.locator('.source-card').filter({ hasText: 'Open-Box 停用来源' })
   await expect(readonly).toBeVisible()
   await expect(readonly).toContainText('Open-Box 停用（只读）')
@@ -137,8 +140,8 @@ test('Open-Box disabled subscriptions are visible read-only and filterable', asy
 })
 
 test('drawer keeps errors inline and returns focus when dismissed', async ({ page }) => {
-  await page.goto('/#/subscriptions')
-  const trigger = page.getByRole('button', { name: '添加订阅', exact: true })
+  await page.goto('/#/sources')
+  const trigger = page.getByRole('button', { name: '添加来源', exact: true })
   await trigger.click()
   const dialog = page.getByRole('dialog', { name: '添加订阅源' })
   await expect(dialog).toBeVisible()
@@ -175,7 +178,7 @@ test('pool retest submits a probe batch for the node policy', async ({ page }) =
 
 test('reduced motion removes the view and dialog animations', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.goto('/#/subscriptions')
+  await page.goto('/#/sources')
   await expect(page.locator('.steward-view')).toBeVisible()
   const duration = await page
     .locator('.steward-view')

@@ -11,13 +11,8 @@ import {
   type SourceBoard,
 } from './types'
 
-const TARGET_ORIGINS = {
-  openbox: 'http://192.168.1.100:8090',
-  sr: 'http://100.92.203.119:8090',
-} as const
-
 export function useStewardWorkbench() {
-  const mode = ref<'subscriptions' | 'policies' | 'pool' | 'publish'>('subscriptions')
+  const mode = ref<'home' | 'sources' | 'subscriptions' | 'policies' | 'pool' | 'publish'>('home')
   const sourceBoard = ref<SourceBoard>()
   const policyBoard = ref<PolicyBoard>()
   const poolBoard = ref<PoolBoard>()
@@ -41,7 +36,6 @@ export function useStewardWorkbench() {
   const editingPolicyId = ref('')
   const policyDraft = reactive(initialPolicy())
   const sourceDraft = reactive({ name: '', url: '', enabled: true })
-  const manualLink = ref('')
   let timer: number | undefined
   let disposed = false
 
@@ -458,26 +452,6 @@ export function useStewardWorkbench() {
       saving.value = false
     }
   }
-  async function copyLink(kind: 'openbox' | 'sr') {
-    manualLink.value = ''
-    try {
-      const links = await api<Record<string, string>>('/subscriptions/links', { timeoutMs: 10000 })
-      const link = TARGET_ORIGINS[kind] + links[kind]
-      await navigator.clipboard.writeText(link)
-      notice.value = `${kind === 'openbox' ? 'Open-Box' : '小火箭'} 订阅地址已复制。`
-    } catch {
-      try {
-        const links = await api<Record<string, string>>('/subscriptions/links', {
-          timeoutMs: 10000,
-        })
-        manualLink.value = TARGET_ORIGINS[kind] + links[kind]
-        notice.value = '浏览器未授权剪贴板，请在下方输入框长按复制。'
-      } catch (error) {
-        fault.value =
-          error instanceof APIError ? error.message : '无法获取订阅地址，请检查登录状态。'
-      }
-    }
-  }
   function formatTime(value?: number) {
     if (!value) return '暂无'
     return new Date(value * 1000).toLocaleString('zh-CN', {
@@ -538,7 +512,6 @@ export function useStewardWorkbench() {
     editingPolicyId,
     sourceDraft,
     policyDraft,
-    manualLink,
     sources,
     enabledSources,
     issues,
@@ -562,7 +535,6 @@ export function useStewardWorkbench() {
     savePolicyDraft,
     savePolicies,
     runPolicy,
-    copyLink,
     formatTime,
     status,
   }

@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   Check,
   CirclePause,
   CirclePlay,
-  Clipboard,
   Clock3,
-  Copy,
   Gauge,
   Layers3,
   ListFilter,
@@ -28,6 +26,7 @@ import { regions, services, type WorkbenchMode } from './types'
 import './steward.css'
 
 const props = defineProps<{ initialMode: WorkbenchMode }>()
+const emit = defineEmits<{ navigate: [page: 'sources' | 'policies' | 'pool' | 'publish'] }>()
 const state = useStewardWorkbench()
 const {
   mode,
@@ -50,11 +49,11 @@ const {
   sourceDraft,
   policyDraft,
   filteredSources,
+  sources,
   enabledSources,
   issues,
   activeBatch,
   selectedPolicyName,
-  manualLink,
   publishFresh,
   refresh,
   resetSource,
@@ -67,7 +66,6 @@ const {
   removeCustomTarget,
   savePolicyDraft,
   runPolicy,
-  copyLink,
   formatTime,
   status,
 } = state
@@ -78,6 +76,19 @@ watch(
   },
   { immediate: true },
 )
+const now = ref(Date.now())
+const timeTicker = window.setInterval(() => {
+  now.value = Date.now()
+}, 1000)
+const remainingLabel = computed(() => {
+  if (!feed.value?.expires) return '暂无有效期'
+  const seconds = Math.max(0, Math.floor(feed.value.expires - now.value / 1000))
+  if (!seconds) return '已过期'
+  const minutes = Math.floor(seconds / 60)
+  const hours = Math.floor(minutes / 60)
+  return hours ? `还剩 ${hours} 小时 ${minutes % 60} 分钟` : `还剩 ${minutes} 分钟`
+})
+onBeforeUnmount(() => window.clearInterval(timeTicker))
 const batchPercent = computed(() => {
   const batch = activeBatch.value
   if (!batch?.total) return 0
@@ -89,6 +100,7 @@ const selectedPool = computed(() => {
 })
 function navigate(next: WorkbenchMode) {
   mode.value = next
+  if (next !== 'home') emit('navigate', next)
   if (window.location.hash !== '#/' + next) window.location.hash = '#/' + next
 }
 function toggleService(service: string) {
@@ -181,20 +193,129 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
       mode="out-in"
     >
       <div
-        v-if="mode === 'subscriptions'"
-        key="subscriptions"
+        v-if="mode === 'home'"
+        key="home"
+        class="steward-view home-view"
+      >
+        <section
+          class="home-release-card"
+          :class="{ expired: !publishFresh }"
+        >
+          <div class="home-release-top">
+            <div>
+              <span
+                class="status-chip"
+                :class="publishFresh ? 'good' : 'warning'"
+                ><i />{{ publishFresh ? '发布有效' : '发布已过期' }}</span
+              >
+              <p class="home-kicker">STEWARD PUBLICATION</p>
+            </div>
+            <button
+              class="steward-refresh"
+              :disabled="loading"
+              aria-label="刷新发布状态"
+              @click="refresh"
+              ><RefreshCw
+                :size="16"
+                :class="{ spinning: loading }"
+            /></button>
+          </div>
+          <strong class="home-node-count"
+            >{{ publishFresh ? (feed?.total ?? '—') : '—' }}<small> 个节点可用</small></strong
+          >
+          <p class="home-release-meta">{{
+            publishFresh
+              ? `有效至 ${formatTime(feed?.expires)} · ${remainingLabel}`
+              : `已过期 · 客户端可能仍用旧节点`
+          }}</p>
+          <div class="home-expiry-track"
+            ><span :style="{ width: publishFresh ? '72%' : '0%' }"
+          /></div>
+          <p class="home-subgate-note"
+            ><span class="home-dot" />发布结果已同步给 Subgate，客户端读取状态由 Subgate 负责。</p
+          >
+        </section>
+        <section class="home-section">
+          <div class="home-section-heading"
+            ><h2>需要处理</h2
+            ><button
+              class="text-action"
+              @click="navigate('sources')"
+              >查看来源 <span>→</span></button
+            ></div
+          >
+          <button
+            v-if="issues.length"
+            class="home-attention"
+            @click="navigate('sources')"
+            ><span class="attention-mark">!</span
+            ><span
+              ><strong>{{ issues[0].name }}</strong
+              ><small>需要检查来源状态</small></span
+            ><span class="home-chevron">›</span></button
+          >
+          <p
+            v-else
+            class="home-clear"
+            ><Check :size="16" /> 当前没有需要处理的来源</p
+          >
+        </section>
+        <section class="home-section">
+          <div class="home-section-heading"
+            ><h2>来源</h2
+            ><button
+              class="text-action"
+              @click="navigate('sources')"
+              >管理 {{ sources.length }} 个 <span>→</span></button
+            ></div
+          >
+          <div class="home-source-list">
+            <button
+              v-for="source in sources.slice(0, 3)"
+              :key="source.id"
+              class="home-source-row"
+              @click="navigate('sources')"
+              ><span
+                class="home-source-dot"
+                :class="{ warning: status(source) !== '可用' }"
+              /><span class="home-source-name"
+                ><strong>{{ source.name }}</strong
+                ><small>{{
+                  source.readonly
+                    ? 'Open-Box 只读来源'
+                    : `${source.stats?.Healthy ?? 0} / ${source.stats?.Candidates ?? 0} 可用`
+                }}</small></span
+              ><span
+                class="status-chip"
+                :class="status(source) === '可用' ? 'good' : 'warning'"
+                ><i />{{ status(source) }}</span
+              ></button
+            >
+            <p
+              v-if="!sources.length && loaded"
+              class="home-clear"
+              >还没有来源，先添加一个上游订阅。</p
+            >
+          </div>
+        </section>
+        <section class="home-recent"
+          ><span>最近发布</span><strong>{{ formatTime(feed?.at) }}</strong
+          ><small>{{ feed?.total ?? 0 }} 个节点 · Open-Box 消费同一份输出</small></section
+        >
+      </div>
+
+      <div
+        v-else-if="mode === 'sources'"
+        key="sources"
         class="steward-view"
       >
         <div class="steward-heading-row">
-          <div
-            ><p class="eyebrow">SOURCES</p><h2>订阅源</h2
-            ><p>所有上游先进入 Steward，再由策略批次筛选出可发布节点。</p></div
-          >
+          <div><h2>来源</h2><p>所有上游先进入 Steward，再由策略批次筛选出可发布节点。</p></div>
           <button
             class="steward-primary"
             :disabled="loading"
             @click="resetSource()"
-            ><Plus :size="16" />添加订阅</button
+            ><Plus :size="16" />添加来源</button
           >
         </div>
         <div class="steward-metrics">
@@ -625,25 +746,13 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
           ></section
         >
         <div class="publish-grid"
-          ><article class="publish-card"
+          ><article class="publish-card publish-openbox"
             ><header
               ><div class="device-icon"><Layers3 :size="20" /></div
               ><div><strong>Open-Box</strong><small>局域网 · Clash YAML</small></div></header
-            ><p>用于 Open-Box 上游订阅。导入后由 Open-Box 负责分流。</p
-            ><button
-              class="steward-primary"
-              @click="copyLink('openbox')"
-              ><Copy :size="15" />复制订阅地址</button
-            ></article
-          ><article class="publish-card"
-            ><header
-              ><div class="device-icon"><Clipboard :size="20" /></div
-              ><div><strong>小火箭</strong><small>Tailscale · Base64</small></div></header
-            ><p>提供同一批高可用节点的 Base64 输出。</p
-            ><button
-              class="steward-outline"
-              @click="copyLink('sr')"
-              ><Copy :size="15" />复制订阅地址</button
+            ><p>Steward 只向 Open-Box 提供高可用输出，分流和运行时选路继续由 Open-Box 管理。</p
+            ><span class="publish-downstream"
+              ><i />下游状态：{{ publishFresh ? '已发布给 Open-Box' : '等待有效发布' }}</span
             ></article
           ></div
         >
@@ -659,20 +768,6 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
             ><strong>{{ Object.keys(feed?.counts || {}).length }} 个</strong></div
           ></section
         >
-        <p class="publish-note"
-          ><Wifi
-            :size="15"
-          />订阅地址包含访问密钥。复制后只交给需要导入的客户端，不要发布到公开页面。</p
-        >
-        <label
-          v-if="manualLink"
-          class="publish-manual"
-          >手动复制地址<input
-            readonly
-            :value="manualLink"
-            aria-label="手动复制订阅地址"
-            @click="($event.target as HTMLInputElement).select()"
-        /></label>
       </div>
     </Transition>
 

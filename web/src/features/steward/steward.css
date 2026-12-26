@@ -1335,3 +1335,225 @@
     display: inline;
   }
 }
+
+/* Home is a decision surface: one release verdict, then only the next useful actions. */
+.home-view {
+  gap: 24px;
+}
+.home-release-card {
+  padding: 22px 22px 18px;
+  border: 1px solid color-mix(in srgb, var(--green) 22%, var(--line));
+  border-radius: 22px;
+  background: linear-gradient(
+    145deg,
+    var(--surface) 0%,
+    color-mix(in srgb, var(--good-bg) 62%, var(--surface)) 100%
+  );
+}
+.home-release-card.expired {
+  border-color: color-mix(in srgb, var(--warning) 32%, var(--line));
+  background: linear-gradient(
+    145deg,
+    var(--surface) 0%,
+    color-mix(in srgb, var(--warning-bg) 55%, var(--surface)) 100%
+  );
+}
+.home-release-top,
+.home-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.home-kicker {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+}
+.home-node-count {
+  display: block;
+  margin-top: 20px;
+  font-size: clamp(42px, 8vw, 58px);
+  line-height: 1;
+  letter-spacing: -0.06em;
+  font-variant-numeric: tabular-nums;
+}
+.home-node-count small {
+  font-size: 15px;
+  letter-spacing: 0;
+}
+.home-release-meta {
+  margin: 12px 0 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.home-expiry-track {
+  height: 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
+}
+.home-expiry-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--green);
+  transition: width 240ms ease-out;
+}
+.home-release-card.expired .home-expiry-track span {
+  background: var(--warning);
+}
+.home-subgate-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 15px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.home-dot,
+.home-source-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--green);
+}
+.home-section {
+  display: grid;
+  gap: 11px;
+}
+.home-section-heading h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.text-action {
+  min-height: 44px !important;
+  padding: 0 4px !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--muted) !important;
+  font-size: 12px !important;
+}
+.home-attention,
+.home-source-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 58px;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+}
+.home-attention:hover,
+.home-source-row:hover {
+  border-color: var(--control-border);
+  background: var(--surface-muted);
+}
+.attention-mark {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--warning-bg);
+  color: var(--warning);
+  font-weight: 700;
+}
+.home-attention strong,
+.home-source-name strong {
+  display: block;
+  font-size: 13px;
+}
+.home-attention small,
+.home-source-name small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.home-chevron {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 24px;
+  line-height: 1;
+}
+.home-clear {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.home-source-list {
+  display: grid;
+  gap: 8px;
+}
+.home-source-dot.warning {
+  background: var(--warning);
+}
+.home-source-name {
+  min-width: 0;
+  flex: 1;
+}
+.home-source-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-recent {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 12px;
+  padding: 16px 0 4px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+.home-recent strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.home-recent small {
+  grid-column: 1 / -1;
+}
+.publish-downstream {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.publish-downstream i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+}
+@media (max-width: 760px) {
+  .home-view {
+    gap: 20px;
+  }
+  .home-release-card {
+    padding: 18px 16px 16px;
+    border-radius: 18px;
+  }
+  .home-node-count {
+    font-size: 45px;
+  }
+  .home-source-row,
+  .home-attention {
+    min-height: 60px;
+  }
+  .home-source-row .status-chip {
+    flex: 0 0 auto;
+  }
+}

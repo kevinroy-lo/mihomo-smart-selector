@@ -1,7 +1,8 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 
 export const pages = [
-  'subscriptions',
+  'home',
+  'sources',
   'policies',
   'pool',
   'publish',
@@ -17,7 +18,7 @@ export type Page = (typeof pages)[number]
 
 export function parsePage(hash: string): Page {
   const value = hash.replace(/^#\/?/, '')
-  return pages.includes(value as Page) ? (value as Page) : 'subscriptions'
+  return pages.includes(value as Page) ? (value as Page) : 'home'
 }
 
 // Hash routes also work with the embedded Go static server, without rewrites.

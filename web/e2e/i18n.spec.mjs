@@ -166,7 +166,7 @@ test.describe('storage-disabled access screen', () => {
     await page.route('**/api/v1/**', (route) =>
       route.fulfill({ status: 401, json: { error: 'Unauthorized' } }),
     )
-    await page.goto('/#/subscriptions')
+    await page.goto('/#/home')
     await page.getByLabel('管理令牌').fill('local-test-token')
     await language(page).selectOption('en')
     await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled()
