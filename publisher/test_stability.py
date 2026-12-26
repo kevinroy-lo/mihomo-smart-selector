@@ -105,16 +105,33 @@ class Stability(unittest.TestCase):
         nodes = {}
         state = {'nodes': {}, 'sources': {'a': {}}}
         for i, key in enumerate(('one','two','three','four')):
-            nodes[key] = ('a', dict(P[0], name=key, server='same.invalid' if i < 3 else 'other.invalid'), 'US')
+            # Names alone are deduplicated; distinct ports make the three
+            # same-server connections compete for real slots.
+            nodes[key] = ('a', dict(P[0], name=key, port=8440+i,
+                                    server='same.invalid' if i < 3 else 'other.invalid'), 'US')
             e = state['nodes'][key] = {}
             for _ in range(5): record(state['sources']['a'], e, 'base', 50+i, NOW)
         policies = [dict(id='ALL', name='全局高可用', region='', services=[],
                          keep=3, per_source=3, batch_size=12, enabled=True)]
-        with patch.dict('os.environ', STEWARD_HA_PHASES='on'):
-            _, selection = publish_with_policies_details(nodes, state, NOW,
-                required=['ALL'], policies=policies)
-        domains = {fault_domain(nodes[row['key']][1]) for row in selection}
-        self.assertEqual(len(domains), 2)
+        def pick(mode, live):
+            with patch.dict('os.environ', STEWARD_HA_PHASES=mode):
+                _, selected = publish_with_policies_details(
+                    live, state, NOW, required=['ALL'], policies=policies)
+            return {row['key'] for row in selected}
+
+        self.assertEqual(pick('off', nodes), {'one', 'two', 'three'})
+        selected = pick('on', nodes)
+        self.assertEqual(selected, {'one', 'two', 'four'})
+        self.assertEqual(len({fault_domain(nodes[key][1]) for key in selected}), 2)
+        same_domain = {k: v for k, v in nodes.items()
+                       if fault_domain(v[1]) == fault_domain(nodes['one'][1])}
+        self.assertEqual(pick('on', same_domain), {'one', 'two', 'three'})
+        # Losing the three-node domain shrinks the selection; there is no
+        # unqualified backup promotion to fill the other two slots.
+        survivor = pick('on', {'four': nodes['four']})
+        self.assertEqual(survivor, {'four'})
+        self.assertEqual(len(survivor), 1)
+
 
 
 if __name__ == '__main__':

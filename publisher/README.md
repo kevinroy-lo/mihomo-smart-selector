@@ -47,6 +47,12 @@ quote `"off"` and recreate just the Feed service (`up -d --no-deps --no-build
 --pull never --force-recreate <feed-service>`); `restart` alone keeps the old
 environment. Verify the next publication; never restore stale probe state.
 
+## HA V2 phases 2 and 3
+
+`STEWARD_HA_PHASES=on` enables both ranking and diversity. The existing tier and policy gates still apply. Within each tier, prefer the least represented source, then the least represented dial server, then lower HA scores (recent success, cumulative success, median latency, P90 and a Wilson lower bound). Reusing a server is allowed when necessary. A normalized server address does not establish exit IP or ASN independence. The default `off` preserves the previous ranking and selection; the phase 1 exploration switch is independent.
+
+The phase 2 grade (S, A, B, C, D) is audit metadata. It does not turn a node into a published node and does not lower any publication gate. Recreate the Feed after changing the variable, then verify a fresh publication, policy member equality and the three consumer endpoints.
+
 ## Local verification
 
 Run from the repository root with the compatible Mihomo binary:
