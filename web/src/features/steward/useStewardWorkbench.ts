@@ -17,11 +17,13 @@ export function useStewardWorkbench() {
   const policyBoard = ref<PolicyBoard>()
   const poolBoard = ref<PoolBoard>()
   const feed = ref<FeedSummary>()
+  const publicationRevision = ref('')
   const loading = ref(false)
   const loaded = ref(false)
   const saving = ref(false)
   const fault = ref('')
   const notice = ref('')
+  const stale = ref(false)
   const search = ref('')
   const sourceFilter = ref<'all' | 'issues' | 'off'>('all')
   const selectedPolicy = ref('ALL')
@@ -80,10 +82,12 @@ export function useStewardWorkbench() {
 
   async function loadSources() {
     sourceBoard.value = await api<SourceBoard>('/subscriptions/sources', { timeoutMs: 10000 })
+    feed.value = await api<FeedSummary>('/subscriptions', { timeoutMs: 10000 })
     try {
-      feed.value = await api<FeedSummary>('/subscriptions', { timeoutMs: 10000 })
+      const meta = await api<{ revision?: string }>('/publication', { timeoutMs: 10000 })
+      publicationRevision.value = meta.revision || ''
     } catch {
-      feed.value = undefined
+      publicationRevision.value = ''
     }
   }
   async function loadPolicies() {
@@ -101,18 +105,36 @@ export function useStewardWorkbench() {
   async function loadPool() {
     try {
       poolBoard.value = await api<PoolBoard>('/pool', { timeoutMs: 10000 })
-    } catch {
+    } catch (error) {
       // A fresh install has no pool.json until the first policy-aware feed tick.
-      poolBoard.value = { at: 0, total: 0, nodes: [] }
+      if (error instanceof APIError && error.status === 503 && !poolBoard.value) {
+        poolBoard.value = { at: 0, total: 0, nodes: [] }
+        return
+      }
+      throw error
     }
   }
   async function refresh() {
     if (loading.value || disposed) return
     loading.value = true
     fault.value = ''
+    const previous = {
+      sourceBoard: sourceBoard.value,
+      policyBoard: policyBoard.value,
+      poolBoard: poolBoard.value,
+      feed: feed.value,
+      publicationRevision: publicationRevision.value,
+    }
     try {
       await Promise.all([loadSources(), loadPolicies(), loadPool()])
+      stale.value = false
     } catch (error) {
+      sourceBoard.value = previous.sourceBoard
+      policyBoard.value = previous.policyBoard
+      poolBoard.value = previous.poolBoard
+      feed.value = previous.feed
+      publicationRevision.value = previous.publicationRevision
+      stale.value = true
       fault.value =
         error instanceof APIError && error.status === 401
           ? '登录已失效，请重新登录。'
@@ -497,11 +519,13 @@ export function useStewardWorkbench() {
     policyBoard,
     poolBoard,
     feed,
+    publicationRevision,
     loading,
     loaded,
     saving,
     fault,
     notice,
+    stale,
     search,
     sourceFilter,
     selectedPolicy,

@@ -82,6 +82,11 @@ export type PoolNode = {
   success_rate: number | null
   policies: string[]
   last_probe: number
+  verified_policies?: string[]
+  candidate_policies?: string[]
+  attempts?: number
+  successes?: number
+  consecutive_failures?: number
 }
 
 export type PoolBoard = {

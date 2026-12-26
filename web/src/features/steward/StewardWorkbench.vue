@@ -22,22 +22,29 @@ import {
 } from '@lucide/vue'
 import AppDialog from '../../shared/components/AppDialog.vue'
 import { useStewardWorkbench } from './useStewardWorkbench'
-import { regions, services, type WorkbenchMode } from './types'
+import { regions, services, type PoolNode, type WorkbenchMode } from './types'
 import './steward.css'
 
 const props = defineProps<{ initialMode: WorkbenchMode }>()
 const emit = defineEmits<{ navigate: [page: 'sources' | 'policies' | 'pool' | 'publish'] }>()
 const state = useStewardWorkbench()
+const pendingRetest = ref<{
+  node: { id: string; name: string; policies: string[] }
+  policy: string
+}>()
+const selectedNode = ref<PoolNode>()
 const {
   mode,
   policyBoard,
   poolBoard,
   feed,
+  publicationRevision,
   loading,
   loaded,
   saving,
   fault,
   notice,
+  stale,
   search,
   sourceFilter,
   selectedPolicy,
@@ -88,6 +95,12 @@ const remainingLabel = computed(() => {
   const hours = Math.floor(minutes / 60)
   return hours ? `还剩 ${hours} 小时 ${minutes % 60} 分钟` : `还剩 ${minutes} 分钟`
 })
+const expiryPercent = computed(() => {
+  if (!feed.value?.at || !feed.value?.expires) return 0
+  const total = Math.max(1, feed.value.expires - feed.value.at)
+  const left = Math.max(0, feed.value.expires - now.value / 1000)
+  return Math.min(100, Math.max(0, Math.round((left / total) * 100)))
+})
 onBeforeUnmount(() => window.clearInterval(timeTicker))
 const batchPercent = computed(() => {
   const batch = activeBatch.value
@@ -135,18 +148,33 @@ function runSelectedPolicy(id: string) {
   selectedPolicy.value = id
   void runPolicy(id)
 }
-// Retest uses the most specific policy the node already belongs to, falling back to ALL.
-function retestNode(node: { id: string; name: string; policies: string[] }) {
+function preferredPolicyForNode(node: { policies: string[] }) {
   const known = policyBoard.value?.policies || []
-  const preferred = [selectedPolicy.value, ...node.policies, 'ALL'].find(
+  return [selectedPolicy.value, ...node.policies, 'ALL'].find(
     (id) => id && known.some((policy) => policy.id === id && policy.enabled),
   )
-  if (!preferred) {
+}
+function requestRetest(node: { id: string; name: string; policies: string[] }) {
+  const policy = preferredPolicyForNode(node)
+  if (!policy) {
     fault.value = '没有可用于复测的启用策略。'
     return
   }
-  selectedPolicy.value = preferred
-  void runPolicy(preferred)
+  pendingRetest.value = { node, policy }
+}
+function confirmRetest() {
+  const pending = pendingRetest.value
+  pendingRetest.value = undefined
+  if (pending) {
+    selectedPolicy.value = pending.policy
+    void runPolicy(pending.policy)
+  }
+}
+function openNodeDetails(node: PoolNode) {
+  selectedNode.value = node
+}
+function verifiedPolicies(node: PoolNode) {
+  return node.verified_policies?.length ? node.verified_policies : node.policies
 }
 </script>
 
@@ -197,7 +225,23 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
         key="home"
         class="steward-view home-view"
       >
+        <div
+          v-if="!loaded"
+          class="home-skeletons"
+          aria-label="正在加载"
+        >
+          <article class="home-skeleton-card">
+            <span class="skeleton skeleton-pill" /><span class="skeleton skeleton-number" /><span
+              class="skeleton skeleton-line"
+            /><span class="skeleton skeleton-bar" />
+          </article>
+          <article class="home-skeleton-card compact"
+            ><span class="skeleton skeleton-line" /><span
+              class="skeleton skeleton-line short" /><span class="skeleton skeleton-line"
+          /></article>
+        </div>
         <section
+          v-else
           class="home-release-card"
           :class="{ expired: !publishFresh }"
         >
@@ -208,7 +252,6 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
                 :class="publishFresh ? 'good' : 'warning'"
                 ><i />{{ publishFresh ? '发布有效' : '发布已过期' }}</span
               >
-              <p class="home-kicker">STEWARD PUBLICATION</p>
             </div>
             <button
               class="steward-refresh"
@@ -228,22 +271,64 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
               ? `有效至 ${formatTime(feed?.expires)} · ${remainingLabel}`
               : `已过期 · 客户端可能仍用旧节点`
           }}</p>
-          <div class="home-expiry-track"
-            ><span :style="{ width: publishFresh ? '72%' : '0%' }"
-          /></div>
-          <p class="home-subgate-note"
+          <ul
+            v-if="!publishFresh && loaded"
+            class="home-expired-reasons"
+          >
+            <li v-if="issues.length">来源存在失败或没有通过节点</li>
+            <li v-if="!issues.length">ALL 策略未通过，或新的发布尚未生成</li>
+          </ul>
+          <div
+            v-if="publishFresh"
+            class="home-expiry-track"
+          >
+            <span :style="{ width: `${expiryPercent}%` }" />
+          </div>
+          <div
+            v-else
+            class="home-expired-actions"
+          >
+            <button
+              class="steward-outline"
+              @click="navigate('sources')"
+              >检查来源</button
+            ><button
+              class="text-action"
+              @click="refresh"
+              >刷新状态</button
+            ></div
+          >
+          <div
+            v-if="stale"
+            class="home-stale-notice"
+            role="status"
+          >
+            <span>以下不是最新数据</span
+            ><button
+              class="text-action"
+              @click="refresh"
+              >重试</button
+            >
+          </div>
+          <p
+            v-if="publishFresh && !stale"
+            class="home-subgate-note"
             ><span class="home-dot" />发布结果已同步给 Subgate，客户端读取状态由 Subgate 负责。</p
           >
         </section>
-        <section class="home-section">
-          <div class="home-section-heading"
-            ><h2>需要处理</h2
-            ><button
+        <section
+          v-if="loaded"
+          class="home-section"
+        >
+          <div class="home-section-heading">
+            <h2>需要处理</h2>
+            <button
               class="text-action"
               @click="navigate('sources')"
-              >查看来源 <span>→</span></button
-            ></div
-          >
+            >
+              查看来源 <span>→</span>
+            </button>
+          </div>
           <button
             v-if="issues.length"
             class="home-attention"
@@ -255,12 +340,15 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
             ><span class="home-chevron">›</span></button
           >
           <p
-            v-else
+            v-else-if="!stale"
             class="home-clear"
             ><Check :size="16" /> 当前没有需要处理的来源</p
           >
         </section>
-        <section class="home-section">
+        <section
+          v-if="loaded"
+          class="home-section"
+        >
           <div class="home-section-heading"
             ><h2>来源</h2
             ><button
@@ -298,9 +386,17 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
             >
           </div>
         </section>
-        <section class="home-recent"
+        <section
+          v-if="loaded"
+          class="home-recent"
           ><span>最近发布</span><strong>{{ formatTime(feed?.at) }}</strong
-          ><small>{{ feed?.total ?? 0 }} 个节点 · Open-Box 消费同一份输出</small></section
+          ><small
+            >{{ feed?.total ?? 0 }} 个节点 · Open-Box 消费同一份输出<span
+              v-if="publicationRevision"
+            >
+              · revision {{ publicationRevision.slice(0, 12) }}…</span
+            ></small
+          ></section
         >
       </div>
 
@@ -443,11 +539,11 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
                   <button
                     v-if="source.enabled"
                     :disabled="saving"
-                    aria-label="更新"
-                    title="更新"
+                    aria-label="刷新"
+                    title="刷新"
                     @click="mutateSource('refresh', source)"
                   >
-                    <RefreshCw :size="15" /><span class="action-label">更新</span>
+                    <RefreshCw :size="15" /><span class="action-label">刷新</span>
                   </button>
                   <button
                     :disabled="saving"
@@ -468,6 +564,21 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
                     @click="mutateSource('remove', source)"
                   >
                     <Trash2 :size="15" /><span class="action-label">删除</span>
+                  </button>
+                </div>
+                <div
+                  v-else
+                  class="source-actions readonly-actions"
+                  role="group"
+                  :aria-label="`${source.name} 操作`"
+                >
+                  <button
+                    :disabled="saving"
+                    aria-label="刷新只读来源"
+                    title="刷新只读来源"
+                    @click="refresh"
+                  >
+                    <RefreshCw :size="15" /><span class="action-label">刷新</span>
                   </button>
                 </div>
               </header>
@@ -535,7 +646,7 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
       >
         <div class="steward-heading-row"
           ><div
-            ><p class="eyebrow">PROBE POLICIES</p><h2>策略测速</h2
+            ><h2>策略测速</h2
             ><p>每次只执行一个小批次，共用后台测速预算，结果进入高可用节点池。</p></div
           ><button
             class="steward-primary"
@@ -564,6 +675,10 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
             ><progress
               max="100"
               :value="batchPercent" /></div
+          ><small
+            v-if="activeBatch"
+            class="batch-disabled-note"
+            >期间不能提交新批次</small
           ><button
             v-if="!activeBatch"
             class="steward-outline"
@@ -581,7 +696,12 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
             ><header
               ><div
                 ><span class="policy-id">{{ policy.id }}</span
-                ><strong>{{ policy.name }}</strong></div
+                ><strong>{{ policy.name }}</strong
+                ><span
+                  v-if="policy.id === 'ALL'"
+                  class="policy-gate"
+                  >发布闸门</span
+                ></div
               ><span
                 class="status-chip"
                 :class="policy.enabled ? 'good' : ''"
@@ -613,6 +733,11 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
               ></dl
             ><footer
               ><button
+                :title="
+                  activeBatch
+                    ? '已有批次正在执行，当前不能提交新批次'
+                    : `运行${policy.name}整批测速`
+                "
                 @click="runSelectedPolicy(policy.id)"
                 :disabled="saving || !!activeBatch || !policy.enabled"
                 ><Play :size="14" />测速</button
@@ -635,7 +760,7 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
       >
         <div class="steward-heading-row"
           ><div
-            ><p class="eyebrow">AVAILABLE POOL</p><h2>高可用节点</h2
+            ><h2>高可用节点</h2
             ><p
               >这里只显示有新鲜基础成功证据的脱敏节点。原始地址、凭据和订阅密钥不会进入面板。</p
             ></div
@@ -659,7 +784,7 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
               @click="selectedPolicy = policy.id"
               >{{ policy.name }}</button
             ></div
-          ><span class="muted-text"><Wifi :size="14" /> Steward 发布池</span></div
+          ><span class="muted-text"><Wifi :size="14" /> 只显示活跃节点</span></div
         >
         <section class="steward-panel pool-panel"
           ><div
@@ -681,8 +806,13 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
                   v-for="node in selectedPool"
                   :key="node.id"
                   ><td
-                    ><strong>{{ node.name }}</strong
-                    ><small class="mono">{{ node.id }}</small></td
+                    ><button
+                      class="node-detail-trigger"
+                      @click="openNodeDetails(node)"
+                    >
+                      <strong>{{ node.name }}</strong
+                      ><small class="mono">{{ node.id }}</small>
+                    </button></td
                   ><td>{{ node.source }}</td
                   ><td
                     ><span class="plain-chip">{{ node.region }}</span></td
@@ -708,9 +838,15 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
                           : `提交复测批次（策略：${selectedPolicy || 'ALL'}）`
                       "
                       :aria-label="`复测 ${node.name}`"
-                      @click="retestNode(node)"
-                      ><RefreshCw :size="15" /></button></td></tr></tbody></table></div
-        ></section>
+                      @click="requestRetest(node)"
+                      ><RefreshCw :size="15" /><span class="action-label">复测</span></button
+                    ></td
+                  ></tr
+                ></tbody
+              ></table
+            ></div
+          ></section
+        >
       </div>
 
       <div
@@ -720,7 +856,7 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
       >
         <div class="steward-heading-row"
           ><div
-            ><p class="eyebrow">OPEN-BOX OUTPUT</p><h2>发布到 Open-Box</h2
+            ><h2>发布到 Open-Box</h2
             ><p
               >Open-Box 只拉取这条 Steward 输出，分流规则和运行时选路继续由 Open-Box 管理。</p
             ></div
@@ -766,6 +902,11 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
           ><div
             ><span>业务视图</span
             ><strong>{{ Object.keys(feed?.counts || {}).length }} 个</strong></div
+          ><div
+            v-if="publicationRevision"
+            class="publish-revision"
+            ><span>revision</span
+            ><strong class="mono">{{ publicationRevision.slice(0, 12) }}…</strong></div
           ></section
         >
       </div>
@@ -779,7 +920,6 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
       @close="closeSource()"
       ><header class="drawer-header"
         ><div
-          ><p class="eyebrow">SOURCE</p
           ><h2 id="source-drawer-title">{{
             state.editingSource.value ? '编辑订阅源' : '添加订阅源'
           }}</h2></div
@@ -850,7 +990,6 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
       @close="closePolicy()"
       ><header class="drawer-header"
         ><div
-          ><p class="eyebrow">PROBE POLICY</p
           ><h2 id="policy-drawer-title">{{
             policyDraft.id ? '编辑测速策略' : '新建测速策略'
           }}</h2></div
@@ -1042,6 +1181,116 @@ function retestNode(node: { id: string; name: string; policies: string[] }) {
           >
         </footer>
       </template>
+    </AppDialog>
+    <AppDialog
+      class="confirm-card retest-confirm-card"
+      :open="!!pendingRetest"
+      aria-labelledby="retest-title"
+      @close="pendingRetest = undefined"
+    >
+      <span class="confirm-icon retest-icon"
+        ><RefreshCw
+          :size="18"
+          aria-hidden="true"
+      /></span>
+      <div class="confirm-copy">
+        <h2 id="retest-title">确认复测</h2>
+        <p v-if="pendingRetest"
+          >复测「{{ pendingRetest.node.name }}」会运行「{{
+            policyBoard?.policies.find((item) => item.id === pendingRetest?.policy)?.name ||
+            pendingRetest.policy
+          }}」策略的整批测速（每批
+          {{
+            policyBoard?.policies.find((item) => item.id === pendingRetest?.policy)?.batch_size ||
+            '—'
+          }}
+          个候选），不只检测这一个节点。</p
+        >
+      </div>
+      <footer>
+        <button
+          type="button"
+          @click="pendingRetest = undefined"
+          >取消</button
+        >
+        <button
+          type="button"
+          class="steward-primary"
+          @click="confirmRetest"
+          >开始测速</button
+        >
+      </footer>
+    </AppDialog>
+    <AppDialog
+      class="node-detail-dialog"
+      :open="!!selectedNode"
+      aria-labelledby="node-detail-title"
+      @close="selectedNode = undefined"
+    >
+      <header class="drawer-header"
+        ><div
+          ><h2 id="node-detail-title">节点详情</h2
+          ><p v-if="selectedNode">{{ selectedNode.name }}</p></div
+        ><button
+          class="icon-action"
+          aria-label="关闭"
+          @click="selectedNode = undefined"
+          ><X :size="18" /></button
+      ></header>
+      <dl
+        v-if="selectedNode"
+        class="node-detail-grid"
+      >
+        <div
+          ><dt>来源</dt><dd>{{ selectedNode.source }}</dd></div
+        >
+        <div
+          ><dt>地区</dt><dd>{{ selectedNode.region }}</dd></div
+        >
+        <div
+          ><dt>协议</dt><dd>{{ selectedNode.protocol }}</dd></div
+        >
+        <div
+          ><dt>评分</dt><dd>{{ selectedNode.score ?? '—' }}</dd></div
+        >
+        <div
+          ><dt>延迟</dt
+          ><dd>{{ selectedNode.delay_ms ? `${selectedNode.delay_ms} ms` : '—' }}</dd></div
+        >
+        <div
+          ><dt>成功率</dt
+          ><dd>{{
+            selectedNode.success_rate == null
+              ? '—'
+              : `${Math.round(selectedNode.success_rate * 100)}%`
+          }}</dd></div
+        >
+        <div class="node-detail-wide"
+          ><dt>最近探测</dt><dd>{{ formatTime(selectedNode.last_probe) }}</dd></div
+        >
+        <div class="node-detail-wide"
+          ><dt>已验证策略</dt
+          ><dd
+            ><span
+              v-for="policy in verifiedPolicies(selectedNode)"
+              :key="policy"
+              class="plain-chip"
+              >{{ policy }}</span
+            ><span v-if="!verifiedPolicies(selectedNode).length">—</span></dd
+          ></div
+        >
+        <div
+          v-if="selectedNode.attempts != null"
+          class="node-detail-wide"
+          ><dt>探测次数 / 成功次数</dt
+          ><dd>{{ selectedNode.attempts }} / {{ selectedNode.successes ?? '—' }}</dd></div
+        >
+        <div
+          v-if="selectedNode.consecutive_failures"
+          class="node-detail-wide"
+          ><dt>连续失败</dt><dd>{{ selectedNode.consecutive_failures }} 次</dd></div
+        >
+      </dl>
     </AppDialog>
   </section>
 </template>

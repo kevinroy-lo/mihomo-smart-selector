@@ -82,7 +82,7 @@ test('mobile source cards expose labelled actions and a loading placeholder', as
   await page.goto('/#/sources')
   const card = page.locator('.source-card').first()
   await expect(card).toBeVisible()
-  for (const label of ['编辑', '更新', '停用', '删除']) {
+  for (const label of ['编辑', '刷新', '停用', '删除']) {
     const button = card.getByRole('button', { name: label, exact: true })
     await expect(button).toBeVisible()
     const box = await button.boundingBox()
@@ -128,7 +128,7 @@ test('Open-Box disabled subscriptions are visible read-only and filterable', asy
   await expect(readonly).toBeVisible()
   await expect(readonly).toContainText('Open-Box 停用（只读）')
   await expect(readonly).toContainText('已测速 4 个，全部失败')
-  await expect(readonly.locator('.source-actions')).toHaveCount(0)
+  await expect(readonly.getByRole('button', { name: '刷新只读来源', exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: /需关注/ }).click()
   await expect(page.locator('.source-card')).toHaveCount(1)
@@ -170,10 +170,31 @@ test('pool retest submits a probe batch for the node policy', async ({ page }) =
   expect(box.width).toBeGreaterThanOrEqual(44)
   expect(box.height).toBeGreaterThanOrEqual(44)
   await retest.click()
+  const confirmation = page.getByRole('dialog', { name: '确认复测' })
+  await expect(confirmation).toBeVisible()
+  await expect(confirmation).toContainText('整批测速')
+  await expect(confirmation).toContainText('不只检测这一个节点')
+  await confirmation.getByRole('button', { name: '开始测速', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('已提交「全局高可用」测速批次')
   const request = JSON.parse(await fs.readFile(runRequest(), 'utf8'))
   expect(request.policy_id).toBe('ALL')
   await clearRunRequest()
+})
+
+test('pool node details disclose evidence without horizontal overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/#/pool')
+  await page
+    .getByRole('button', { name: /JP-Tokyo-01/ })
+    .first()
+    .click()
+  const dialog = page.getByRole('dialog', { name: '节点详情' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('来源')
+  await expect(dialog).toContainText('最近探测')
+  await expect(dialog).toContainText('已验证策略')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
 })
 
 test('reduced motion removes the view and dialog animations', async ({ page }) => {
