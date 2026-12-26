@@ -283,6 +283,52 @@ def _rank_for(evidence):
     return rank(evidence)
 
 
+def ha_score(evidence, now=None):
+    """Phase 2 score: recent health plus bounded long term evidence.
+
+    Lower is better. This only ranks nodes that already passed the existing
+    publication tier gate; it never makes an otherwise ineligible node eligible.
+    """
+    samples=evidence.get('recent',{}).get('base') or evidence.get('samples',[])
+    samples=[v for v in samples if isinstance(v,(int,float)) and not isinstance(v,bool)]
+    metric=evidence.get('metrics',{}).get('base',{}) or {}
+    attempts=max(len(samples),int(metric.get('attempts',0) or 0))
+    successes=sum(v>0 for v in samples) if samples else int(metric.get('successes',0) or 0)
+    lifetime_success=int(metric.get('successes',successes) or successes)
+    lifetime_rate=(lifetime_success/max(1,attempts))
+    recent_rate=(sum(v>0 for v in samples[-5:])/len(samples[-5:])) if samples else 0.0
+    good=[v for v in samples if v>0]
+    latency=statistics.median(good) if good else 10**6
+    p90=sorted(good)[min(len(good)-1,int((len(good)-1)*.9))] if good else 10**6
+    # Wilson lower bound gives new evidence a bounded confidence contribution.
+    n=max(1,attempts); p=lifetime_rate; z=1.645
+    denom=1+z*z/n
+    lcb=(p+z*z/(2*n)-z*((p*(1-p)+z*z/(4*n))/n)**.5)/denom
+    return (0.35*latency + 0.10*max(0,p90-latency)
+            + 500*(1-recent_rate) + 350*(1-lifetime_rate)
+            + 250*(1-lcb))
+
+
+def health_grade(source, evidence, now):
+    """Human readable phase 2 grade; publication gates remain authoritative."""
+    tier=publish_tier(source,evidence,now)
+    if tier<1:return 'D'
+    score=ha_score(evidence,now)
+    if tier>=2 and score<350:return 'S'
+    if tier>=2:return 'A'
+    if score<650:return 'B'
+    return 'C'
+
+
+def fault_domain(proxy):
+    """Stable conservative failure domain derived from the dial server only."""
+    host=str(proxy.get('server') or '').strip().lower().rstrip('.')
+    try:
+        return 'ip:'+str(ipaddress.ip_address(host))
+    except ValueError:
+        return 'host:'+host
+
+
 def label_expiry(e,label):
     if label=='AI':return min(e[k]['at'] for k in AI if e.get(k,{}).get('at'))+3600
     if label in [k.upper() for k in SERVICES]:return e.get(label.lower(),{}).get('at',0)+3600
@@ -447,6 +493,10 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
     else:
         required_labels = tuple(required)
 
+    ha_enabled = os.getenv('STEWARD_HA_PHASES','off').strip().lower() in ('on','23','all')
+    def node_score(e):
+        return ha_score(e,now) if ha_enabled else _rank_for(e)
+
     records = {}
     for key, (sid, p, region) in sorted(nodes.items()):
         e = state['nodes'].get(key, {})
@@ -466,7 +516,7 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         policy_tags = {item['id'] for item in policy_specs
                        if policy_matches(item, region, e, now, source, stable=False)}
         all_policy_tags = policy_tags
-        rec['rows'].append((_rank_for(e), sid, key, e, frozenset(labels), frozenset(all_policy_tags), tier))
+        rec['rows'].append((node_score(e), sid, key, e, frozenset(labels), frozenset(all_policy_tags), tier))
         rec['tags'].update(labels)
         rec['policy_tags'].update(all_policy_tags)
 
@@ -498,19 +548,24 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
     for label, source_rows in pools.items():
         rows = list(source_rows)
         used = Counter()
+        domains = Counter()
         chosen = []
         limit_for = limits.get(label, limit)
         cap = caps.get(label, 1)
 
         def take(candidates, target):
             while candidates and len(chosen) < target:
-                index = min(range(len(candidates)),
-                            key=lambda i: (used[candidates[i][2]], candidates[i][0], candidates[i][1]))
+                index = min(range(len(candidates)), key=lambda i: (
+                    used[candidates[i][2]],
+                    domains[fault_domain(nodes[candidates[i][3]][1])] if ha_enabled else 0,
+                    candidates[i][0], candidates[i][1]))
                 _, fp, sid, key, _tier = candidates.pop(index)
                 if fp in chosen or used[sid] >= cap:
                     continue
                 chosen.append(fp)
                 used[sid] += 1
+                if ha_enabled:
+                    domains[fault_domain(nodes[key][1])] += 1
                 selected_keys.setdefault(label, {})[fp] = key
 
         take([row for row in rows if row[4] >= 2], limit_for)
@@ -535,7 +590,7 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         selected_for_node = [selected_keys[label][fp] for label in tags]
         key = selected_keys.get('ALL', {}).get(fp)
         if key is None:
-            key = min(selected_for_node, key=lambda candidate: (_rank_for(state['nodes'][candidate]), candidate))
+            key = min(selected_for_node, key=lambda candidate: (node_score(state['nodes'][candidate]), candidate))
         proxy = nodes[key][1]
         for tag in tags:
             eligible = [row for row in rec['rows'] if (tag in row[5] if policy_specs else tag in row[4])]
@@ -561,7 +616,8 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         selection.append(dict(
             fingerprint=fp,key=key,policies=sorted(tags),verified_policies=sorted(verified),
             candidate_policies=sorted(candidate),health='verified' if verified else 'candidate',
-            score=None if _rank_for(selected_evidence)>=10**9 else round(float(_rank_for(selected_evidence)),1),
+            score=None if node_score(selected_evidence)>=10**9 else round(float(node_score(selected_evidence)),1),
+            grade=health_grade(selected_source,selected_evidence,now) if ha_enabled else None,
             base=base_health,
         ))
         output = dict(proxy)

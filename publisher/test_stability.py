@@ -1,6 +1,7 @@
 import unittest, json
+from unittest.mock import patch
 from pools import (publish, publish_with_policies_details, publish_tier, record,
-                   PUBLISH_MIN_FILL)
+                   PUBLISH_MIN_FILL, fault_domain, ha_score, health_grade)
 from worker import entries
 from test_worker import NOW, P
 
@@ -86,6 +87,34 @@ class Stability(unittest.TestCase):
         self.assertEqual(verified[self.keys[0]], ['ALL'])
         self.assertEqual(verified[self.keys[1]], [])
         self.assertEqual(snap['counts']['ALL'], 2)
+
+    def test_phase_two_score_and_grade_do_not_change_gate(self):
+        e = self.seed(self.keys[0], [50] * 5)
+        score = ha_score(e, NOW)
+        self.assertGreater(score, 0)
+        self.assertIn(health_grade(self.state['sources']['a'], e, NOW), {'S','A'})
+        with patch.dict('os.environ', STEWARD_HA_PHASES='on'):
+            snap, selection = publish_with_policies_details(
+                self.nodes, self.state, NOW, required=['ALL'], policies=[
+                    dict(id='ALL', name='全局高可用', region='', services=[],
+                         keep=3, per_source=3, batch_size=12, enabled=True)])
+        self.assertEqual(snap['counts']['ALL'], 1)
+        self.assertTrue(all(row['grade'] for row in selection))
+
+    def test_phase_three_prefers_distinct_server_domains(self):
+        nodes = {}
+        state = {'nodes': {}, 'sources': {'a': {}}}
+        for i, key in enumerate(('one','two','three','four')):
+            nodes[key] = ('a', dict(P[0], name=key, server='same.invalid' if i < 3 else 'other.invalid'), 'US')
+            e = state['nodes'][key] = {}
+            for _ in range(5): record(state['sources']['a'], e, 'base', 50+i, NOW)
+        policies = [dict(id='ALL', name='全局高可用', region='', services=[],
+                         keep=3, per_source=3, batch_size=12, enabled=True)]
+        with patch.dict('os.environ', STEWARD_HA_PHASES='on'):
+            _, selection = publish_with_policies_details(nodes, state, NOW,
+                required=['ALL'], policies=policies)
+        domains = {fault_domain(nodes[row['key']][1]) for row in selection}
+        self.assertEqual(len(domains), 2)
 
 
 if __name__ == '__main__':
