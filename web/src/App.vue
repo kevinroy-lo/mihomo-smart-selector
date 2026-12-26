@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { t, translateMessage } from './i18n/index'
+import { locale, t, translateMessage } from './i18n/index'
 import { computed, ref, watch, useTemplateRef } from 'vue'
 import {
   House,
@@ -163,6 +163,12 @@ const navigation = [
 ] as const
 const primaryNav = navigation.slice(0, 5)
 const advancedNav = navigation.slice(5)
+function navigationLabel(item: { id: string; label: string }) {
+  return item.id === 'sources' && locale.value === 'en' ? t('订阅来源') : t(item.label)
+}
+function shortNavigationLabel(item: { id: string; label: string; shortLabel: string }) {
+  return item.id === 'sources' ? navigationLabel(item) : t(item.shortLabel)
+}
 watch(page, () => {
   window.scrollTo(0, 0)
   mobileAdvancedOpen.value = false
@@ -236,7 +242,9 @@ const stewardMode = computed<WorkbenchMode | undefined>(() => {
           :size="32"
           :stroke-width="1.6"
           aria-hidden="true"
-        /><div>Node Steward <small>节点与订阅管理</small></div></div
+        /><div
+          >Node Steward <small>{{ t('节点与订阅管理') }}</small></div
+        ></div
       >
       <nav :aria-label="t('主导航')"
         ><span class="section-label">{{ t('工作区') }}</span>
@@ -244,14 +252,14 @@ const stewardMode = computed<WorkbenchMode | undefined>(() => {
           v-for="item in primaryNav"
           :key="item.id"
           :class="{ active: page === item.id }"
-          :aria-label="t(item.label)"
+          :aria-label="navigationLabel(item)"
           :aria-current="page === item.id ? 'page' : undefined"
           @click="navigateTo(item.id)"
           ><component
             :is="item.icon"
             aria-hidden="true"
-          /><span class="nav-full">{{ t(item.label) }}</span
-          ><span class="nav-short">{{ t(item.shortLabel) }}</span></button
+          /><span class="nav-full">{{ navigationLabel(item) }}</span
+          ><span class="nav-short">{{ shortNavigationLabel(item) }}</span></button
         >
         <details
           class="advanced-navigation"
@@ -266,14 +274,14 @@ const stewardMode = computed<WorkbenchMode | undefined>(() => {
               v-for="item in advancedNav"
               :key="item.id"
               :class="{ active: page === item.id }"
-              :aria-label="t(item.label)"
+              :aria-label="navigationLabel(item)"
               :aria-current="page === item.id ? 'page' : undefined"
               @click="navigateTo(item.id)"
               ><component
                 :is="item.icon"
                 aria-hidden="true"
-              /><span class="nav-full">{{ t(item.label) }}</span
-              ><span class="nav-short">{{ t(item.shortLabel) }}</span></button
+              /><span class="nav-full">{{ navigationLabel(item) }}</span
+              ><span class="nav-short">{{ shortNavigationLabel(item) }}</span></button
             >
             <button
               class="mobile-exit"
@@ -331,7 +339,7 @@ const stewardMode = computed<WorkbenchMode | undefined>(() => {
           :key="item.id"
           type="button"
           :class="{ active: page === item.id }"
-          :aria-label="t(item.label)"
+          :aria-label="navigationLabel(item)"
           :aria-current="page === item.id ? 'page' : undefined"
           @click="navigateTo(item.id)"
         >
@@ -340,7 +348,7 @@ const stewardMode = computed<WorkbenchMode | undefined>(() => {
             :size="19"
             aria-hidden="true"
           />
-          <span>{{ t(item.shortLabel) }}</span>
+          <span>{{ shortNavigationLabel(item) }}</span>
         </button>
       </nav>
       <AppDialog
@@ -382,7 +390,7 @@ const stewardMode = computed<WorkbenchMode | undefined>(() => {
               :size="18"
               aria-hidden="true"
             />
-            <span>{{ t(item.label) }}</span>
+            <span>{{ navigationLabel(item) }}</span>
           </button>
           <button
             type="button"
@@ -416,9 +424,11 @@ const stewardMode = computed<WorkbenchMode | undefined>(() => {
             <h1>{{
               page === 'home'
                 ? 'Node Steward'
-                : page === 'connectivity'
-                  ? t('服务连通性测试')
-                  : translateMessage(currentPage.label)
+                : page === 'sources'
+                  ? navigationLabel(currentPage)
+                  : page === 'connectivity'
+                    ? t('服务连通性测试')
+                    : translateMessage(currentPage.label)
             }}</h1>
             <p class="page-description"
               >{{ translateMessage(currentPage.description)

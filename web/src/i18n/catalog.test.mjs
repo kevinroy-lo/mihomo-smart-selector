@@ -10,6 +10,7 @@ import { historyMessages } from './history.ts'
 import { monitorTaskMessages } from './monitorTasks.ts'
 import { monitorEgressMessages } from './monitorEgress.ts'
 import { settingsNavigationMessages } from './settingsNavigation.ts'
+import { stewardMessages } from './steward.ts'
 
 const webRoot = fileURLToPath(new URL('../../', import.meta.url))
 const i18nRoot = path.join(webRoot, 'src', 'i18n')
@@ -20,6 +21,7 @@ const fragments = {
   monitorTasks: monitorTaskMessages,
   monitorEgress: monitorEgressMessages,
   settingsNavigation: settingsNavigationMessages,
+  steward: stewardMessages,
 }
 // Keys sit at exactly two-space indentation; spread lines and continuations do not match.
 const declaredKey = /^ {2}(?:'((?:[^'\\]|\\.)+)'|([^.\s:'"`][^:'"`]*?))\s*:/
@@ -89,4 +91,18 @@ test('every literal t() key in the app resolves to an English entry', () => {
     }
   }
   assert.deepEqual([...new Set(missing)], [])
+})
+
+test('every app navigation label, short label and description has an English entry', () => {
+  const app = readFileSync(path.join(webRoot, 'src', 'App.vue'), 'utf8')
+  const start = app.indexOf('const navigation = [')
+  const navigation = app.slice(start, app.indexOf('] as const', start))
+  const keys = [...navigation.matchAll(/(?:label|shortLabel|description): '([^']+)'/g)].map(
+    (match) => match[1],
+  )
+  assert.ok(keys.length > 0, 'App navigation could not be found')
+  assert.deepEqual(
+    keys.filter((key) => !Object.hasOwn(en, key)),
+    [],
+  )
 })

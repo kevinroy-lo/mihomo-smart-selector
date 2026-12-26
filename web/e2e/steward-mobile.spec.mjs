@@ -204,5 +204,131 @@ test('reduced motion removes the view and dialog animations', async ({ page }) =
   const duration = await page
     .locator('.steward-view')
     .evaluate((element) => getComputedStyle(element).transitionDuration)
-  expect(parseFloat(duration)).toBeLessThan(0.01)
+  expect(duration).toBe('0s')
+})
+
+test('English locale translates the five Steward workbench routes', async ({ page }) => {
+  await page.goto('/#/home')
+  await page.locator('.language-select select').first().selectOption('en')
+
+  const routes = [
+    { route: 'home', heading: 'Node Steward', view: '.home-view' },
+    { route: 'sources', heading: 'Sources', view: '.source-panel' },
+    { route: 'policies', heading: 'Probe policies', view: '.policy-grid' },
+    { route: 'pool', heading: 'Healthy pool', view: '.pool-table' },
+    { route: 'publish', heading: 'Publish to Open-Box', view: '.publish-card' },
+  ]
+
+  for (const item of routes) {
+    await page.goto('/#/' + item.route)
+    await expect(
+      page.getByRole('heading', { name: item.heading, level: 1, exact: true }),
+    ).toBeVisible()
+    await expect(page.locator(item.view)).toBeVisible()
+    if (item.route === 'home') {
+      await expect(page.getByText('Publication valid', { exact: true })).toBeVisible()
+      await expect(page.getByText('Needs attention', { exact: true })).toBeVisible()
+      await expect(page.getByText('Recent publication', { exact: true })).toBeVisible()
+    } else if (item.route === 'sources') {
+      await expect(page.getByText('Enabled sources', { exact: true })).toBeVisible()
+      await expect(page.getByRole('group', { name: 'Source filters', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Add source', exact: true })).toBeVisible()
+      await expect(
+        page.getByRole('searchbox', { name: 'Search sources', exact: true }),
+      ).toBeVisible()
+      // The source name is business data, not product copy.
+      await expect(page.locator('.source-card')).toContainText('演示主订阅')
+    } else if (item.route === 'policies') {
+      await expect(page.getByRole('button', { name: 'New policy', exact: true })).toBeVisible()
+      await expect(page.getByText('Publication gate', { exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Start probing', exact: true })).toBeVisible()
+    } else if (item.route === 'pool') {
+      await expect(page.getByText('Active nodes only', { exact: true })).toBeVisible()
+      await expect(page.getByRole('columnheader', { name: 'Nodes', exact: true })).toBeVisible()
+      await expect(
+        page.getByRole('button', { name: 'Retest JP-Tokyo-01', exact: true }),
+      ).toBeVisible()
+    } else {
+      await expect(page.locator('.publish-hero')).toContainText('Healthy pool')
+      await expect(
+        page.getByRole('button', { name: 'Refresh publication status', exact: true }),
+      ).toBeVisible()
+      await expect(page.locator('.publish-downstream')).toContainText(
+        'Downstream status: Published to Open-Box',
+      )
+    }
+  }
+})
+
+test('Steward routes fit 320, 390 and 1440 without undersized mobile controls', async ({
+  page,
+}) => {
+  const routes = ['home', 'sources', 'policies', 'pool', 'publish']
+  const consoleErrors = []
+  let currentRoute = ''
+  page.on('console', (message) => {
+    if (message.type() === 'error') consoleErrors.push(`${currentRoute}: ${message.text()}`)
+  })
+  page.on('pageerror', (error) => consoleErrors.push(`${currentRoute}: ${error.message}`))
+  page.on('response', (response) => {
+    if (response.status() >= 500)
+      consoleErrors.push(`${currentRoute}: HTTP ${response.status()} ${response.url()}`)
+  })
+  const views = {
+    home: '.home-view',
+    sources: '.source-panel',
+    policies: '.policy-grid',
+    pool: '.pool-table',
+    publish: '.publish-card',
+  }
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: width < 500 ? 844 : 1000 })
+    for (const route of routes) {
+      currentRoute = `${width}/${route}`
+      await page.goto('/#/' + route)
+      await expect(page.locator(views[route])).toBeVisible()
+      const report = await page.evaluate((mobile) => {
+        const visible = (element) => {
+          const style = getComputedStyle(element)
+          const box = element.getBoundingClientRect()
+          return (
+            style.display !== 'none' &&
+            style.visibility !== 'hidden' &&
+            box.width > 0 &&
+            box.height > 0
+          )
+        }
+        const buttons = [...document.querySelectorAll('#workspace button')]
+          .filter(visible)
+          .map((button) => {
+            const box = button.getBoundingClientRect()
+            return {
+              label: button.textContent?.trim() || button.getAttribute('aria-label') || '',
+              width: box.width,
+              height: box.height,
+            }
+          })
+        const nav = document.querySelector('.mobile-navigation-capsule')
+        const navButtons = nav ? [...nav.querySelectorAll('button')].filter(visible) : []
+        return {
+          overflow:
+            Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth,
+          undersized: mobile
+            ? buttons.filter(({ width, height }) => width < 44 || height < 44)
+            : [],
+          navCount: navButtons.length,
+          navTops: navButtons.map((button) => Math.round(button.getBoundingClientRect().top)),
+        }
+      }, width < 500)
+      expect(report.overflow, `${width}/${route} horizontal overflow`).toBeLessThanOrEqual(0)
+      if (width < 500) {
+        expect(report.undersized, `${width}/${route} undersized controls`).toEqual([])
+        expect(report.navCount, `${width}/${route} bottom navigation count`).toBe(5)
+        expect(new Set(report.navTops).size, `${width}/${route} bottom navigation alignment`).toBe(
+          1,
+        )
+      }
+    }
+  }
+  expect(consoleErrors).toEqual([])
 })

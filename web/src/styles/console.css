@@ -310,6 +310,10 @@
   display: flex;
   gap: 14px;
   align-items: center;
+  min-width: 0;
+}
+.shell .page-heading > div {
+  min-width: 0;
 }
 .page-symbol {
   width: 46px;
@@ -815,6 +819,11 @@
     padding: 10px 0 8px;
     border: 0;
     align-items: center;
+    gap: 12px;
+  }
+  .shell .work > header > .page-heading {
+    flex: 1 1 0;
+    min-width: 0;
   }
   .shell .page-symbol,
   .shell .page-description {
@@ -824,6 +833,7 @@
     margin: 0;
     font-size: 20px;
     line-height: 1.25;
+    overflow-wrap: anywhere;
   }
   .shell .header-actions {
     position: static;

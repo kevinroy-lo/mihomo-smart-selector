@@ -127,6 +127,14 @@ export function t(source: string | null | undefined, params: MessageParams = {})
 // switching locale also updates an already visible notice. Captured identities
 // are inserted verbatim; only explicitly identified message fields recurse.
 const runtimeMessages = [
+  { source: '已提交「{p0}」测速批次。', translated: [] },
+  { source: '确定删除「{p0}」？该操作会把来源和节点从 Steward 中移除。', translated: [] },
+  { source: '停用「{p0}」后，它将暂时不参与测速和发布。', translated: [] },
+  { source: '自定义目标「{p0}」的 URL 无效。', translated: [] },
+  {
+    source: '请检查自定义目标「{p0}」：需要公网 HTTPS、有效状态码和 500–15000 毫秒超时。',
+    translated: [],
+  },
   {
     source:
       '监控故障自动切换：近24小时成功率容差 {p0} 个百分点，容差内优先低 P95，其余候选兜底；切换前复测通过',

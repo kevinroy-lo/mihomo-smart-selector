@@ -70,28 +70,7 @@
   background: var(--surface);
   box-shadow: var(--shadow-soft);
 }
-.steward-tabs {
-  display: flex;
-  gap: 3px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.steward-tabs::-webkit-scrollbar {
-  display: none;
-}
-.steward-tab {
-  min-height: 38px !important;
-  border-color: transparent !important;
-  background: transparent !important;
-  color: var(--muted) !important;
-}
-.steward-tab.active {
-  border-color: var(--line) !important;
-  background: var(--surface-muted) !important;
-  color: var(--text) !important;
-  font-weight: 600;
-}
+
 .steward-refresh {
   margin-left: auto;
   flex: none;
@@ -670,41 +649,7 @@
   color: var(--muted);
   font-size: 12px;
 }
-.publish-manual {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-.publish-manual input {
-  width: 100%;
-  min-height: 40px;
-  padding: 0 11px;
-  overflow: hidden;
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-muted);
-  color: var(--text);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.publish-manual input:focus-visible {
-  outline: 0;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
-}
-.drawer-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  display: grid;
-  place-items: end center;
-  padding: 18px;
-  background: var(--overlay);
-  backdrop-filter: blur(3px);
-}
+
 .steward-drawer {
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
@@ -916,10 +861,7 @@
   .publish-hero > button {
     margin-left: 51px;
   }
-  .drawer-layer {
-    padding: 0;
-    align-items: end;
-  }
+
   .steward-drawer {
     width: 100%;
     max-height: 94dvh;
@@ -1035,9 +977,7 @@
   border-radius: 16px;
   box-shadow: none;
 }
-.drawer-layer {
-  backdrop-filter: blur(3px);
-}
+
 .steward-drawer {
   border-radius: 18px 18px 0 0;
   box-shadow: 0 -12px 44px rgb(15 24 18 / 18%);
@@ -1052,16 +992,7 @@
   position: sticky;
   bottom: 0;
 }
-.confirm-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  background: var(--overlay);
-  backdrop-filter: blur(4px);
-}
+
 .confirm-card {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr);
@@ -1268,9 +1199,7 @@
   .publish-card {
     padding: 16px;
   }
-  .drawer-layer {
-    z-index: 50;
-  }
+
   .steward-drawer {
     max-height: calc(100dvh - env(safe-area-inset-top));
     border-radius: 20px 20px 0 0;
@@ -1290,10 +1219,7 @@
   .steward-toolbar {
     border-radius: var(--radius-md);
   }
-  .steward-tab {
-    padding-inline: 8px !important;
-    font-size: 12px !important;
-  }
+
   .steward-panel {
     padding: 14px;
   }
@@ -1429,12 +1355,7 @@
   justify-content: space-between;
   gap: 12px;
 }
-.home-kicker {
-  margin: 10px 0 0;
-  color: var(--muted);
-  font-size: 10px;
-  letter-spacing: 0.12em;
-}
+
 .home-node-count {
   display: block;
   margin-top: 20px;
@@ -1619,9 +1540,34 @@
   border-radius: 50%;
   background: var(--green);
 }
+.publish-downstream.waiting i {
+  background: var(--warning);
+}
+.publish-policy-counts {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.steward-workbench .segmented button.selected,
+.steward-workbench .service-pills button.selected {
+  color: var(--text);
+  border-color: var(--control-border);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  font-weight: 600;
+}
+.status-chip.neutral {
+  color: var(--muted);
+  background: var(--surface-muted);
+}
+.heading-meta {
+  white-space: normal;
+}
 @media (max-width: 760px) {
   .steward-workbench button {
-    min-height: 44px;
+    min-width: 44px;
+    min-height: 47px;
   }
   .steward-search input {
     min-height: 44px;
@@ -1653,10 +1599,12 @@
     flex: 0 0 auto;
   }
   .policy-card footer button,
+  .batch-strip > button,
   .pool-table tbody td:last-child button,
   .publish-card button,
-  .publish-hero button {
-    min-height: 44px;
+  .publish-hero button,
+  .segmented button {
+    min-height: 47px;
   }
   .node-detail-dialog {
     width: calc(100vw - 24px);
@@ -1683,6 +1631,14 @@
   .app-dialog.steward-drawer .drawer-form {
     min-height: 0;
   }
+  .steward-workbench .steward-drawer button,
+  .steward-workbench .confirm-card button,
+  .steward-workbench .text-action,
+  .steward-workbench .steward-refresh,
+  .steward-workbench .icon-action {
+    min-width: 44px;
+    min-height: 47px !important;
+  }
 }
 
 .home-stale-notice {
@@ -1700,7 +1656,7 @@
 .node-detail-trigger {
   display: grid;
   width: 100%;
-  min-height: 44px;
+  min-height: 47px;
   padding: 0;
   border: 0;
   background: transparent;

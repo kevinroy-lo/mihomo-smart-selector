@@ -101,6 +101,20 @@ async function seedStewardFeed(feedDir) {
     }),
     { mode: 0o600 },
   )
+  const publication = {
+    at: now,
+    expires: now + 600,
+    counts: { ALL: 2, AI: 1, JP: 1, HK: 1 },
+    total: 2,
+  }
+  await fs.writeFile(
+    path.join(feedDir, 'publication.json'),
+    JSON.stringify({
+      ...publication,
+      revision: createHash('sha256').update(JSON.stringify(publication)).digest('hex'),
+    }),
+    { mode: 0o600 },
+  )
   await fs.writeFile(
     path.join(feedDir, 'openbox.key'),
     'e2e-openbox-key-012345678901234567890123',
@@ -116,7 +130,6 @@ async function seedStewardFeed(feedDir) {
 export default async function setup() {
   const run = await fs.mkdtemp(path.join(os.tmpdir(), 'mss-browser-fixture-'))
   const feedDir = path.join(run, 'feed')
-  await seedStewardFeed(feedDir)
   const children = [],
     logs = []
   async function cleanup() {
@@ -149,6 +162,8 @@ export default async function setup() {
         windowsHide: true,
       })
     }
+    // Seed freshness-sensitive documents after compilation, not before it.
+    await seedStewardFeed(feedDir)
     const appPort = await freePort()
     let mockPort = await freePort()
     while (mockPort === appPort) mockPort = await freePort()

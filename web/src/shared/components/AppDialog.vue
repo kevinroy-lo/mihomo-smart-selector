@@ -14,6 +14,7 @@ const props = withDefaults(
 const emit = defineEmits<{ close: [] }>()
 const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 let lockedScroll = false
+let closingProgrammatically = false
 
 function releaseScroll() {
   if (!lockedScroll) return
@@ -33,6 +34,7 @@ function sync(open: boolean) {
       }
     }
   } else if (element.open) {
+    closingProgrammatically = true
     element.close()
   }
 }
@@ -47,6 +49,10 @@ function onCancel(event: Event) {
 
 function onClose() {
   releaseScroll()
+  if (closingProgrammatically) {
+    closingProgrammatically = false
+    return
+  }
   if (props.open) emit('close')
 }
 

@@ -1,4 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { intlLocale, t } from '../../i18n/index'
 import { api, APIError } from '../../shared/api/api'
 import {
   initialPolicy,
@@ -18,6 +19,7 @@ export function useStewardWorkbench() {
   const poolBoard = ref<PoolBoard>()
   const feed = ref<FeedSummary>()
   const publicationRevision = ref('')
+  const now = ref(Date.now())
   const loading = ref(false)
   const loaded = ref(false)
   const saving = ref(false)
@@ -39,6 +41,7 @@ export function useStewardWorkbench() {
   const policyDraft = reactive(initialPolicy())
   const sourceDraft = reactive({ name: '', url: '', enabled: true })
   let timer: number | undefined
+  let clockTimer: number | undefined
   let disposed = false
 
   const sources = computed(() => sourceBoard.value?.sources || [])
@@ -78,7 +81,9 @@ export function useStewardWorkbench() {
     const id = activeBatch.value?.policy_id || selectedPolicy.value
     return policyBoard.value?.policies.find((item) => item.id === id)?.name || id
   })
-  const publishFresh = computed(() => !!feed.value && feed.value.expires * 1000 > Date.now())
+  const publishFresh = computed(
+    () => !stale.value && !!feed.value && feed.value.expires * 1000 > now.value,
+  )
 
   async function loadSources() {
     sourceBoard.value = await api<SourceBoard>('/subscriptions/sources', { timeoutMs: 10000 })
@@ -126,7 +131,11 @@ export function useStewardWorkbench() {
       publicationRevision: publicationRevision.value,
     }
     try {
-      await Promise.all([loadSources(), loadPolicies(), loadPool()])
+      // Do not restore the snapshot until every in-flight read has settled.
+      const results = await Promise.allSettled([loadSources(), loadPolicies(), loadPool()])
+      const failed = results.find((result) => result.status === 'rejected')
+      if (failed?.status === 'rejected') throw failed.reason
+      now.value = Date.now()
       stale.value = false
     } catch (error) {
       sourceBoard.value = previous.sourceBoard
@@ -154,7 +163,8 @@ export function useStewardWorkbench() {
   }
   function sourceDraftDirty() {
     if (!sourceDrawer.value) return false
-    if (!editingSource.value) return !!sourceDraft.name.trim() || !!sourceDraft.url.trim()
+    if (!editingSource.value)
+      return !!sourceDraft.name.trim() || !!sourceDraft.url.trim() || !sourceDraft.enabled
     return (
       sourceDraft.name.trim() !== editingSource.value.name ||
       sourceDraft.enabled !== editingSource.value.enabled ||
@@ -233,11 +243,15 @@ export function useStewardWorkbench() {
       await loadSources()
     } catch (error) {
       fault.value =
-        error instanceof APIError && error.status === 409
-          ? '订阅源已在其他窗口修改，请刷新后重试。'
-          : error instanceof APIError
-            ? error.message
-            : '保存订阅源失败，请检查名称和 HTTPS 地址。'
+        error instanceof APIError && error.status === 401
+          ? '登录已失效，请重新登录。'
+          : error instanceof APIError && error.status === 409
+            ? '订阅源已在其他窗口修改，请刷新后重试。'
+            : error instanceof APIError
+              ? error.message === 'Request failed'
+                ? '保存订阅源失败，请检查名称和 HTTPS 地址。'
+                : error.message
+              : '保存订阅源失败，请检查名称和 HTTPS 地址。'
     } finally {
       saving.value = false
     }
@@ -345,11 +359,15 @@ export function useStewardWorkbench() {
       return true
     } catch (error) {
       fault.value =
-        error instanceof APIError && error.status === 409
-          ? '策略已在其他窗口修改，请刷新后重试。'
-          : error instanceof APIError
-            ? error.message
-            : '策略保存失败，请检查字段范围。'
+        error instanceof APIError && error.status === 401
+          ? '登录已失效，请重新登录。'
+          : error instanceof APIError && error.status === 409
+            ? '策略已在其他窗口修改，请刷新后重试。'
+            : error instanceof APIError
+              ? error.message === 'Request failed'
+                ? '策略保存失败，请检查字段范围。'
+                : error.message
+              : '策略保存失败，请检查字段范围。'
       return false
     } finally {
       saving.value = false
@@ -400,11 +418,15 @@ export function useStewardWorkbench() {
     }
     const targetNames = new Set<string>()
     for (const target of item.custom_targets) {
+      if (!target.name) {
+        fault.value = '请填写自定义目标名称。'
+        return
+      }
       let parsed: URL
       try {
         parsed = new URL(target.url)
       } catch {
-        fault.value = `自定义目标「${target.name || '未命名'}」的 URL 无效。`
+        fault.value = `自定义目标「${target.name}」的 URL 无效。`
         return
       }
       if (
@@ -423,7 +445,7 @@ export function useStewardWorkbench() {
         target.timeout_ms > 15000 ||
         !Number.isInteger(target.timeout_ms)
       ) {
-        fault.value = `请检查自定义目标「${target.name || '未命名'}」：需要公网 HTTPS、有效状态码和 500–15000 毫秒超时。`
+        fault.value = `请检查自定义目标「${target.name}」：需要公网 HTTPS、有效状态码和 500–15000 毫秒超时。`
         return
       }
       const nameKey = target.name.toLocaleLowerCase()
@@ -454,7 +476,11 @@ export function useStewardWorkbench() {
     if (await savePolicies(next)) selectedPolicy.value = item.id
   }
   async function runPolicy(id = selectedPolicy.value) {
-    if (!id || activeBatch.value) return
+    if (!id || saving.value) return
+    if (activeBatch.value) {
+      fault.value = '已有批次正在执行。'
+      return
+    }
     saving.value = true
     fault.value = ''
     try {
@@ -467,16 +493,18 @@ export function useStewardWorkbench() {
       await loadPolicies()
     } catch (error) {
       fault.value =
-        error instanceof APIError && error.status === 409
-          ? '已有批次正在执行。'
-          : '测速批次提交失败。'
+        error instanceof APIError && error.status === 401
+          ? '登录已失效，请重新登录。'
+          : error instanceof APIError && error.status === 409
+            ? '已有批次正在执行。'
+            : '测速批次提交失败。'
     } finally {
       saving.value = false
     }
   }
   function formatTime(value?: number) {
-    if (!value) return '暂无'
-    return new Date(value * 1000).toLocaleString('zh-CN', {
+    if (!value) return t('暂无')
+    return new Date(value * 1000).toLocaleString(intlLocale.value, {
       month: 'numeric',
       day: 'numeric',
       hour: '2-digit',
@@ -500,6 +528,9 @@ export function useStewardWorkbench() {
   }
 
   onMounted(() => {
+    clockTimer = window.setInterval(() => {
+      now.value = Date.now()
+    }, 1000)
     void refresh()
     timer = window.setInterval(() => {
       if (!document.hidden && !sourceDrawer.value && !policyDrawer.value) void refresh()
@@ -508,6 +539,7 @@ export function useStewardWorkbench() {
   onBeforeUnmount(() => {
     disposed = true
     if (timer) window.clearInterval(timer)
+    if (clockTimer) window.clearInterval(clockTimer)
   })
   watch(mode, () => {
     notice.value = ''
@@ -520,6 +552,7 @@ export function useStewardWorkbench() {
     poolBoard,
     feed,
     publicationRevision,
+    now,
     loading,
     loaded,
     saving,

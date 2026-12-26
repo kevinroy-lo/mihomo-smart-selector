@@ -6,8 +6,10 @@ import { historyMessages } from './history.ts'
 import { monitorTaskMessages } from './monitorTasks.ts'
 import { monitorEgressMessages } from './monitorEgress.ts'
 import { settingsNavigationMessages } from './settingsNavigation.ts'
+import { stewardMessages } from './steward.ts'
 export const en = {
   ...settingsNavigationMessages,
+  ...stewardMessages,
   ...monitorEgressMessages,
   ...monitorTaskMessages,
   容量不足: 'Insufficient capacity',
