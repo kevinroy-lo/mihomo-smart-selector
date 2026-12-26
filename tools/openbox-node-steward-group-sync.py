@@ -8,6 +8,8 @@ the groups endpoint.
 """
 import fcntl
 import copy
+import re
+import tempfile
 import json
 import os
 import pathlib
@@ -22,29 +24,103 @@ BASE = os.environ.get('OPENBOX_BASE_URL', 'http://192.168.3.1:3036').rstrip('/')
 PASSWORD_FILE = pathlib.Path(os.environ.get('OPENBOX_PASSWORD_FILE', str(ROOT / 'private/openbox-password')))
 LOCK_FILE = pathlib.Path('/run/openbox-node-steward-group-sync.lock')
 BACKUP_DIR = ROOT / 'backups' / 'groups-auto-sync'
-ROUTE_DEV = 'enp1s0-ovs'
-ROUTE_GATEWAY = '192.168.1.50'
-ROUTE_TABLE = '52'
-ROUTE_TARGET = '192.168.3.1/32'
+ROUTE_GUARD = pathlib.Path('/root/scripts/openbox-lan-route-guard.sh')
+PENDING = LOCK_FILE.with_suffix('.drop')
 STEWARD_URL = os.environ.get('NODE_STEWARD_URL', 'http://192.168.3.1:8090').rstrip('/')
 STEWARD_TOKEN_FILE = pathlib.Path(os.environ.get(
     'NODE_STEWARD_ENV', str(ROOT / 'config/node-steward.env')
 ))
 RAW_PATTERNS = ('yoyapai', 'wulabing', 'spread-dev', 'ss-server', 'NodeSteward高可用 |')
-MANAGED = (
-    'Steward-美国-自动', 'Steward-日本-自动', 'Steward-新加坡-自动',
-    'Steward-香港-自动', 'Steward-台湾-自动', 'Steward-YouTube-自动', 'Steward-Spotify-自动',
-    'Steward-AI-通用', 'Steward-所有-自动', '所有-手动',
-    'AI 通用', '常用-自动',
-)
+OUTPUT = 'NodeSteward高可用'
 
 
 def route_guard():
-    subprocess.run(
-        ['/usr/sbin/ip', 'route', 'replace', ROUTE_TARGET, 'via', ROUTE_GATEWAY,
-         'dev', ROUTE_DEV, 'table', ROUTE_TABLE],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
-    )
+    # The dedicated guard owns table 52 and validates the current WAN MAC.
+    try:
+        return subprocess.run([str(ROUTE_GUARD), '--check'], timeout=8,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              check=False).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def validate(pub, now):
+    if not isinstance(pub, dict):
+        raise ValueError('not a publication')
+    at, expiry, rev = pub.get('at'), pub.get('expires'), pub.get('revision')
+    if not (type(at) is int and type(expiry) is int and 0 < at <= now + 30
+            and now < expiry <= at + 1200 and isinstance(rev, str)
+            and re.fullmatch('[0-9a-f]{16,64}', rev)):
+        raise ValueError('stale or invalid publication')
+    rows, groups, pools = pub.get('selection'), pub.get('policy_groups'), pub.get('policy_members')
+    if not (isinstance(rows, list) and rows and type(pub.get('total')) is int
+            and len(rows) == pub['total'] and isinstance(groups, dict) and isinstance(pools, dict)
+            and set(groups) == set(pools) and groups.get('ALL') == '所有-自动' and pools['ALL']):
+        raise ValueError('incomplete publication')
+    names = set()
+    for row in rows:
+        name = row.get('name') if isinstance(row, dict) else None
+        if not (isinstance(name, str) and name.strip() and name not in names
+                and isinstance(row.get('verified_policies'), list)):
+            raise ValueError('invalid node')
+        names.add(name)
+    seen = {'所有-手动', '直连', '拒绝', '专用-AI', 'DIRECT', 'REJECT'} | names
+    for key, group in groups.items():
+        if (not isinstance(key, str) or not key or key.upper() != key
+                or not isinstance(group, str) or not group.strip() or group in seen
+                or group.startswith('Steward-')):
+            raise ValueError('invalid group')
+        seen.add(group)
+        expected = {r['name'] for r in rows if key in r['verified_policies']
+                    or (key == 'AI' and r.get('region') in ('US', 'JP'))}
+        pool = pools[key]
+        if not (isinstance(pool, list) and all(isinstance(n, str) for n in pool)
+                and len(pool) == len(expected) and set(pool) == expected):
+            raise ValueError('unverified or duplicate policy member')
+    return names
+
+
+def wait_for_drop(pub, previous, now):
+    # A single very small response is not enough to replace a working roster.
+    # Confirm on a second tick, never by re-reading the same revision.
+    if not previous or 2 * pub['total'] > len(previous):
+        PENDING.unlink(missing_ok=True)
+        return False
+    try:
+        p = json.loads(PENDING.read_text())
+        if (p['previous'] == len(previous) and 0 <= now - p['seen'] <= 180
+                and p['at'] <= pub['at']):
+            return not (pub['at'] > p['at'] and pub['revision'] != p['rev'])
+    except (OSError, KeyError, ValueError, TypeError):
+        pass
+    PENDING.write_text(json.dumps(dict(previous=len(previous), seen=now,
+                                       at=pub['at'], rev=pub['revision'])))
+    return True
+
+
+def snapshot(before):
+    # Snapshot before the first mutating request, not a reference to the edited list.
+    BACKUP_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    path = BACKUP_DIR / (stamp + '.json')
+    body = json.dumps(before, ensure_ascii=False, separators=(',', ':')).encode()
+    with tempfile.NamedTemporaryFile(dir=BACKUP_DIR, delete=False) as f:
+        tmp = pathlib.Path(f.name)
+        try:
+            f.write(body)
+            f.flush()
+            os.fsync(f.fileno())
+            if tmp.read_bytes() != body:
+                raise OSError('backup mismatch')
+            os.link(tmp, path)  # refuse to clobber an earlier same-second backup
+        finally:
+            tmp.unlink(missing_ok=True)
+    return path
+
+
+def roster(panel):
+    return [item['name'] for item in panel.get('availableNodes', [])
+            if item.get('subscription') == OUTPUT and item.get('name')]
 
 
 def get_json(opener, path):
@@ -64,10 +140,11 @@ def get_steward_json(path):
         STEWARD_URL + path,
         headers={'Authorization': 'Bearer ' + steward_token(), 'Accept': 'application/json'},
     )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     last_error = None
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
+            with opener.open(request, timeout=12) as response:
                 return json.load(response)
         except urllib.error.HTTPError as exc:
             last_error = exc
@@ -113,26 +190,17 @@ def standard_group(policy_id, group_name, policy):
     )
 
 
-def remove_steward_groups(groups):
-    stale = {group.get('name') for group in groups
-             if str(group.get('name') or '').startswith('Steward-')}
-    if not stale:
-        return groups, False
-    changed = True
-    kept = []
-    for group in groups:
-        if group.get('name') in stale:
-            continue
-        if isinstance(group.get('members'), list):
-            clean = [member for member in group['members'] if member not in stale]
-            if clean != group['members']:
-                group['members'] = clean
-        kept.append(group)
-    return kept, changed
+def checked_publication():
+    try:
+        pub = get_steward_json('/api/v1/publication')
+        return pub, validate(pub, time.time())
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        print('SKIP invalid-or-unavailable-publication error=%s' % type(exc).__name__, flush=True)
+        return None, set()
 
 
 def main():
-    route_guard()
+    os.umask(0o077)
     LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
     with LOCK_FILE.open('a+') as lock:
         try:
@@ -141,6 +209,12 @@ def main():
             print('SKIP lock-held', flush=True)
             return 0
 
+        if not route_guard():
+            print('SKIP route-not-verified', flush=True)
+            return 1
+        publication, published_names = checked_publication()
+        if not publication:
+            return 1
         password = PASSWORD_FILE.read_text().strip()
         jar = http.cookiejar.CookieJar()
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
@@ -151,65 +225,24 @@ def main():
         opener.open(login, timeout=12).close()
         before = get_json(opener, '/api/openbox/groups')
         subscriptions = get_json(opener, '/api/openbox/subscriptions').get('subscriptions', [])
-        output = next((item for item in subscriptions if item.get('name') == 'NodeSteward高可用'), None)
-        if output is None:
-            print('SKIP output-subscription-missing', flush=True)
+        outputs = [s for s in subscriptions if s.get('name') == OUTPUT]
+        if (len(outputs) != 1 or outputs[0].get('enabled') is not True or not outputs[0].get('id')
+                or (outputs[0].get('renameOptions') or {}).get('enabled')):
+            print('SKIP unexpected-output-subscription', flush=True)
+            return 1
+        output = outputs[0]
+        if not before.get('groups') or len(roster(before)) != len(set(roster(before))):
+            print('SKIP incomplete-panel', flush=True)
+            return 1
+        backup = None
+        previous = set(roster(before))
+        if wait_for_drop(publication, previous, time.time()):
+            print('HOLD confirming-drop previous=%d new=%d' % (len(previous), len(published_names)), flush=True)
             return 0
-
-        groups = before.get('groups', [])
-        if not any(group.get('name') == 'Steward-台湾-自动' for group in groups):
-            template = next((group for group in groups if group.get('name') == 'Steward-香港-自动'), None)
-            if template:
-                taiwan = copy.deepcopy(template)
-                taiwan['id'] = 'steward-auto-tw-urltest-' + str(int(time.time() * 1000))
-                taiwan['name'] = 'Steward-台湾-自动'
-                taiwan['members'] = []
-                groups.append(taiwan)
-
-        nodes = [
-            item for item in before.get('availableNodes', [])
-            if item.get('subscription') == 'NodeSteward高可用' and item.get('name')
-        ]
-        available_names = {item['name'] for item in nodes}
-        try:
-            publication = get_steward_json('/api/v1/publication')
-        except urllib.error.HTTPError as exc:
-            if exc.code in (404, 503):
-                print('SKIP publication-unavailable status=%s' % exc.code, flush=True)
-                return 0
-            raise
-        except (urllib.error.URLError, TimeoutError) as exc:
-            print('SKIP steward-unreachable error=%s' % type(exc).__name__, flush=True)
-            return 0
-        published_rows = [item for item in publication.get('selection', [])
-                          if isinstance(item, dict) and item.get('name')]
-        if not published_rows:
-            print('SKIP publication-empty', flush=True)
-            return 0
-        policy_groups = publication.get('policy_groups')
-        policy_members = publication.get('policy_members')
-        if policy_groups is None or policy_members is None:
-            # Older manifests expose only selection rows; retain a safe bridge
-            # until the publisher emits the explicit roster fields.
-            policy_groups = {
-                'ALL': 'Steward-所有-自动', 'AI': 'Steward-AI-通用',
-                'YOUTUBE': 'Steward-YouTube-自动', 'SPOTIFY': 'Steward-Spotify-自动',
-                'US': 'Steward-美国-自动', 'HK': 'Steward-香港-自动',
-                'JP': 'Steward-日本-自动', 'SG': 'Steward-新加坡-自动',
-                'TW': 'Steward-台湾-自动',
-            }
-            policy_members = {policy_id: [] for policy_id in policy_groups}
-            for row in published_rows:
-                verified = set(row.get('verified_policies') or [])
-                for policy_id in policy_groups:
-                    if policy_id in verified or (policy_id == 'AI' and row.get('region') in ('US', 'JP')):
-                        policy_members[policy_id].append(row['name'])
-        if not isinstance(policy_groups, dict) or not isinstance(policy_members, dict):
-            print('SKIP invalid-policy-membership', flush=True)
-            return 0
-        published_names = {row['name'] for row in published_rows}
-        if published_names != available_names:
+        if published_names != previous:
+            backup = snapshot(before)
             try:
+                validate(publication, time.time())
                 refresh_request = urllib.request.Request(
                     BASE + '/api/openbox/subscriptions/' + str(output['id']) + '/refresh',
                     data=b'{}', headers={'Content-Type': 'application/json'}, method='POST',
@@ -217,30 +250,30 @@ def main():
                 with opener.open(refresh_request, timeout=180) as response:
                     refresh_result = json.load(response)
                 before = get_json(opener, '/api/openbox/groups')
-                groups = before.get('groups', [])
-                nodes = [
-                    item for item in before.get('availableNodes', [])
-                    if item.get('subscription') == 'NodeSteward高可用' and item.get('name')
-                ]
-                available_names = {item['name'] for item in nodes}
+                publication, published_names = checked_publication()
+                if not publication:
+                    return 1
                 print('REFRESH output-subscription nodeCount=%s changed=%s' %
                       (refresh_result.get('nodeCount'), refresh_result.get('changed')), flush=True)
             except (OSError, ValueError, urllib.error.HTTPError) as exc:
                 print('SKIP output-subscription-refresh error=%s' % type(exc).__name__, flush=True)
-                return 0
-        if published_names != available_names:
+                return 1
+        all_names = roster(before)
+        if set(all_names) != published_names or len(all_names) != len(published_names):
             print('SKIP output-subscription-not-refreshed published=%d available=%d' %
-                  (len(published_names), len(available_names)), flush=True)
-            return 0
-        nodes = [item for item in nodes if item['name'] in published_names]
-        all_names = list(dict.fromkeys(item['name'] for item in nodes))
-        all_name_set = set(all_names)
-        policy_groups = {str(key).upper(): value for key, value in policy_groups.items()}
-        policy_specs = {str(item.get('id') or '').upper(): item for item in (publication.get('policies') or [])}
-        groups, removed_steward = remove_steward_groups(groups)
-        changed = removed_steward
+                  (len(published_names), len(all_names)), flush=True)
+            return 1
+        groups = copy.deepcopy(before.get('groups') or [])
         by_name = {group.get('name'): group for group in groups}
-        group_names = set(by_name)
+        policy_groups = publication['policy_groups']
+        policy_members = publication['policy_members']
+        if (not groups or len(groups) != len(by_name) or '所有-手动' not in by_name
+                or any(by_name[name].get('type') != 'urltest' for name in policy_groups.values()
+                       if name in by_name)):
+            print('SKIP unsafe-group-target', flush=True)
+            return 1
+        changed = False
+        policy_specs = {str(item.get('id') or '').upper(): item for item in (publication.get('policies') or [])}
         for policy_id, group_name in policy_groups.items():
             if not isinstance(group_name, str) or not group_name or group_name.startswith('Steward-'):
                 print('SKIP invalid-policy-group', flush=True)
@@ -254,28 +287,11 @@ def main():
         # Bind every managed auto group to the current publication roster.
         # Dynamic keyword groups otherwise re-expand stale/unrelated nodes and
         # make Open-Box probe the candidate directory instead of the feed.
-        member_names = {}
-        for raw_policy_id, members in policy_members.items():
-            policy_id = str(raw_policy_id).upper()
-            if policy_id in policy_groups and isinstance(members, list):
-                member_names[policy_id] = [name for name in members if name in all_name_set]
-        if 'ALL' not in member_names or not member_names['ALL']:
-            print('SKIP no verified ALL nodes', flush=True)
-            return 0
-        row_by_name = {item['name']: item for item in published_rows}
-        regions = {
-            code: [name for name in all_names if row_by_name[name].get('region') == code]
-            for code in ('US', 'JP', 'SG', 'HK', 'TW')
-        }
         for policy_id, group_name in policy_groups.items():
             group = by_name[group_name]
-            members = member_names.get(policy_id, [])
-            if policy_id == 'AI' and not members:
-                members = regions['US'] + regions['JP']
-            if not members and policy_id == 'ALL':
-                print('SKIP empty ALL members', flush=True)
-                return 0
-            if group.get('members') != members:
+            members = policy_members[policy_id]
+            # URLTest order alone must not force an apply and restart health checks.
+            if sorted(group.get('members') or []) != sorted(members):
                 group['members'] = members
                 changed = True
             if group.get('mode') != 'static':
@@ -300,20 +316,28 @@ def main():
 
         # The manual selector is a view of the same current publication.
         if by_name.get('所有-手动') is not None:
-            if by_name['所有-手动'].get('members') != all_names:
+            if sorted(by_name['所有-手动'].get('members') or []) != sorted(all_names):
                 by_name['所有-手动']['members'] = all_names
                 changed = True
 
         if not changed:
-            print('OK unchanged nodes=%d rename_enabled=%s' % (len(all_names), (output.get('renameOptions') or {}).get('enabled')), flush=True)
+            print('OK unchanged nodes=%d rename_enabled=%s gate=v2' % (len(all_names), (output.get('renameOptions') or {}).get('enabled')), flush=True)
             return 0
 
-        BACKUP_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-        stamp = time.strftime('%Y%m%d-%H%M%S')
-        backup = BACKUP_DIR / (stamp + '.json')
-        backup.write_text(json.dumps(before, ensure_ascii=False, indent=2))
-        os.chmod(backup, 0o600)
-        status, body = put_groups(opener, groups)
+        # The panel PUT replaces all groups. Don't overwrite edits made since the GET.
+        latest = get_json(opener, '/api/openbox/groups')
+        if latest.get('groups') != before.get('groups') or sorted(roster(latest)) != sorted(all_names):
+            print('SKIP concurrent-panel-change', flush=True)
+            return 1
+        current, current_names = checked_publication()
+        if (current_names != published_names or current['policy_groups'] != policy_groups
+                or current['policy_members'] != policy_members):
+            print('SKIP publication-changed-during-sync', flush=True)
+            return 1
+        if backup is None:
+            backup = snapshot(before)
+        validate(current, time.time())
+        status, _ = put_groups(opener, groups)
         after = get_json(opener, '/api/openbox/groups')
         valid_after = {item.get('name') for item in after.get('availableNodes', [])}
         group_names_after = {item.get('name') for item in after.get('groups', [])}
@@ -327,12 +351,14 @@ def main():
             item.get('name') for item in after.get('availableNodes', [])
             if any(pattern in str(item.get('name')) for pattern in RAW_PATTERNS)
         ]
-        print(
-            'UPDATED status=%s nodes=%d dangling=%d raw=%d backup=%s body=%s'
-            % (status, len(all_names), len(dangling), len(raw), backup, body[:300]),
-            flush=True,
-        )
-        return 0 if status == 200 and not dangling and not raw else 1
+        expected = dict(zip(policy_groups.values(), (policy_members[k] for k in policy_groups)))
+        expected['所有-手动'] = all_names
+        actual = {r['name']: r.get('members') or [] for r in after.get('groups', [])}
+        mismatch = sum(k not in actual or sorted(actual[k]) != sorted(v) for k, v in expected.items())
+        mismatch += sorted(roster(after)) != sorted(all_names)
+        print('UPDATED status=%s nodes=%d dangling=%d raw=%d backup=%s mismatch=%d gate=v2'
+              % (status, len(all_names), len(dangling), len(raw), backup, mismatch), flush=True)
+        return 0 if status == 200 and not dangling and not raw and not mismatch else 1
 
 
 if __name__ == '__main__':

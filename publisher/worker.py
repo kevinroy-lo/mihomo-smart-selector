@@ -622,6 +622,46 @@ def openbox_catalog(spec, now):
     if not out:raise ValueError('Open-Box produced no convertible subscription nodes')
     return out,attribution,meta
 
+def retain_public_probe_history(sid, source, parsed, evidence, now):
+    """Bridge a pure public-feed rename within one fresh source generation.
+
+    Never synthesize a result, extend its lifetime, or merge duplicate rows.
+    The scheduler still decides when probes are due and if a node qualifies.
+    """
+    previous = source.get('cache') or {}
+    if (not previous or source.get('level') or source.get('class') != '公益'
+            or not 0 <= now - source.get('at', 0) < 21600):
+        return 0
+
+    def unique(rows):
+        index = {}
+        for key, (owner, proxy, region) in rows.items():
+            if owner != sid or key != ident([sid, proxy]):
+                continue
+            fp = proxy_ident(proxy)
+            index[fp] = None if fp in index else (key, region)
+        return index
+
+    old = unique(previous)
+    moved = 0
+    for fp, entry in unique(parsed).items():
+        if not entry or not old.get(fp):
+            continue
+        new_key, region = entry
+        old_key, old_region = old[fp]
+        if new_key in evidence or old_key in parsed or region != old_region:
+            continue
+        prior = evidence.get(old_key) or {}
+        base = prior.get('base') or {}
+        if (base.get('generation', 0) != source.get('generation', 0)
+                or not 0 <= now - base.get('at', 0) < 1800 or not base.get('at')):
+            continue
+        # Keep failures too. No timestamp or success counter is changed.
+        evidence[new_key] = evidence.pop(old_key)
+        moved += 1
+    return moved
+
+
 def catalog(cfg,state,now,get=fetch):
     live={};sources=state['sources'];active=set()
     for spec in cfg['sources']:
@@ -653,6 +693,9 @@ def catalog(cfg,state,now,get=fetch):
             s['refresh']=spec.get('refresh',0)
             try:
                 parsed=entries(get(spec['url']),sid, spec.get('region_hint',''))
+                retained=retain_public_probe_history(sid,s,parsed,state['nodes'],now)
+                if retained:
+                    print('public catalog: retained evidence after rename:',retained,flush=True)
                 s.update(cache=parsed,at=now,next=now+3600,errors=0)
             except Exception:
                 s['errors']=s.get('errors',0)+1;s['next']=now+min(3600,300*2**min(4,s['errors']-1))
