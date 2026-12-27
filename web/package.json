@@ -9,7 +9,6 @@
   "type": "module",
   "scripts": {
     "test": "node build/test.mjs",
-    "test:e2e": "pnpm build && playwright test",
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",

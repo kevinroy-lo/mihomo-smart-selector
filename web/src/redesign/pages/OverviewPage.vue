@@ -27,6 +27,10 @@ const healthySubs = computed(() => subs.value.filter((s) => s.state === 'ok' || 
 const deadSubs = computed(() => subs.value.filter((s) => s.state === 'dead' || s.state === 'expired').length)
 const counts = computed(() => props.publication?.counts || {})
 const bizKinds = computed(() => BIZ_ORDER.filter((k) => (counts.value[k] || 0) > 0).length)
+const totalCandidates = computed(() => subs.value.reduce((a, s) => a + (s.candidates || 0), 0))
+const stableCount = computed(() => subs.value.reduce((a, s) => a + (s.tier2 || 0), 0))
+const stablePct = computed(() => (totalCandidates.value ? Math.round((stableCount.value / totalCandidates.value) * 100) : 0))
+const stableDays = computed(() => Math.max(0, ...subs.value.map((s) => s.ratios?.days || 0)))
 
 function stateOf(s: { state: string }) {
   return STATE_LABEL[s.state] || s.state
@@ -80,12 +84,9 @@ const todos = computed(() => {
       <div class="c">{{ deadSubs }} 条没有可用节点</div>
     </div>
     <div class="cell">
-      <div class="k">7 日稳定</div>
-      <div class="v" v-if="subs.length">
-        {{ Math.round((subs.reduce((a, s) => a + (s.ratios?.stable || 0), 0) / subs.length) * 100) }}<small>%</small>
-      </div>
-      <div class="v" v-else>—</div>
-      <div class="c">按订阅日滚动平均</div>
+      <div class="k">稳定档占比</div>
+      <div class="v">{{ stablePct }}<small>%</small></div>
+      <div class="c">{{ stableDays }} 天样本 · 稳定档 {{ stableCount }} / {{ totalCandidates }}</div>
     </div>
   </div>
 

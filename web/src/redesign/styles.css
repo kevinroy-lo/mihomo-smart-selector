@@ -300,7 +300,7 @@ dialog.confirm .d-foot { display: flex; justify-content: flex-end; gap: 8px; pad
   .icon-btn { width: 44px; height: 44px; border-radius: 11px; }
   .btn { height: 44px; padding: 0 16px; font-size: 13.5px; }
   .btn.sm { height: 44px; padding: 0 14px; }
-  .filter-chip { min-height: 40px; min-width: 44px; padding: 6px 14px; font-size: 12.5px; }
+  .filter-chip { min-height: 44px; min-width: 44px; padding: 6px 14px; font-size: 12.5px; }
   .search { height: 42px; }
   .panel-head { padding: 14px 16px; }
   .panel-head .hint { display: none; }
