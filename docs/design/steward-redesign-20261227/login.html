@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Node Steward · 登录</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="login">
+      <section class="login-side">
+        <div class="mark">
+          <span class="bm">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+              <circle cx="12" cy="5" r="2.2" /><circle cx="5" cy="19" r="2.2" /><circle cx="19" cy="19" r="2.2" />
+              <path d="M12 7.2 6 17M12 7.2 18 17" />
+            </svg>
+          </span>
+          <div style="display:flex;flex-direction:column;line-height:1.2">
+            <b>Node Steward</b><span>NODE GOVERNANCE</span>
+          </div>
+        </div>
+
+        <div class="login-hero">
+          <p class="eyebrow" style="color:rgba(242,240,233,.45)">Nightly snapshot · 22:40</p>
+          <h1>挑出真正<br />长期可用的节点。</h1>
+          <p>订阅健康、长期稳定、业务可用，一屏看清。少一点堆砌，多一点判断。</p>
+
+          <div class="login-stats">
+            <div class="s"><div class="k">发布节点</div><div class="v" id="s1">25</div><div class="c">ALL 达标 25</div></div>
+            <div class="s"><div class="k">订阅</div><div class="v" id="s2">17</div><div class="c">5 条有可用节点</div></div>
+            <div class="s"><div class="k">7 日稳定</div><div class="v" id="s3">96<small>%</small></div><div class="c">较上周 +2</div></div>
+          </div>
+        </div>
+
+        <div class="login-foot">Node Steward · 192.168.3.1:8090 · 原型 v0.1</div>
+      </section>
+
+      <section class="login-main">
+        <div class="login-card">
+          <p class="eyebrow">Sign in</p>
+          <h2>进入控制台</h2>
+          <p>输入管理令牌。令牌只保存在这台设备，下次可直接进入。</p>
+
+          <form id="form" autocomplete="off">
+            <div class="field">
+              <label for="token">管理令牌</label>
+              <input id="token" type="password" placeholder="•••••••••••••" autocomplete="off" spellcheck="false" />
+            </div>
+            <button class="btn primary" type="submit">进入控制台</button>
+            <div class="err" id="err">令牌不正确，请重新输入。</div>
+          </form>
+
+          <div class="alt">
+            <a href="index.html">跳过登录，查看原型 →</a>
+            <a href="#" id="themeLink">切换深浅色</a>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script src="data.js"></script>
+    <script>
+      // 原型：任何非空令牌都可进入（不校验、不保存）
+      var form = document.getElementById('form');
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var v = document.getElementById('token').value.trim();
+        if (!v) {
+          document.getElementById('err').classList.add('show');
+          return;
+        }
+        location.href = 'index.html';
+      });
+      var link = document.getElementById('themeLink');
+      link.addEventListener('click', function (e) {
+        e.preventDefault();
+        var cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', cur);
+        localStorage.setItem('sd-theme', cur);
+      });
+      try {
+        document.documentElement.setAttribute('data-theme', localStorage.getItem('sd-theme') || 'light');
+        var s = window.SD;
+        if (s) {
+          document.getElementById('s1').textContent = s.publication.total;
+          document.getElementById('s2').textContent = s.subscriptions.length;
+          var ok = s.subscriptions.filter(function (x) { return x.state === 'ok' || x.state === 'degraded'; }).length;
+          document.getElementById('s2').nextElementSibling.textContent = ok + ' 条有可用节点';
+        }
+      } catch (e) {}
+    </script>
+  </body>
+</html>
