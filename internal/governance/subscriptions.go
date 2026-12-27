@@ -1,0 +1,173 @@
+package governance
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// ProtectedSubscriptions may never be deleted from the panel: the Steward
+// output subscription is the feed Open-Box consumes, and the public source
+// feeds the Steward candidate pool from SubsCheckPro.
+var ProtectedSubscriptions = map[string]bool{
+	"NodeSteward高可用":  true,
+	"SubsCheckPro精选":  true,
+	"SubsCheckPro 公益": true,
+}
+
+// ErrSubscriptionProtected is returned when a delete targets a protected row.
+var ErrSubscriptionProtected = errors.New("该订阅受保护，不能从面板删除")
+
+// subscriptionDeleteResult is the readback after a delete, used by the panel
+// to show what changed.
+type SubscriptionDeleteResult struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Deleted bool   `json:"deleted"`
+}
+
+func (c *openBoxClient) doJSON(ctx context.Context, method, path string, body any) ([]byte, error) {
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		reader = strings.NewReader(string(data))
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		c.mu.Lock()
+		cookies := append([]*http.Cookie(nil), c.cookies...)
+		c.mu.Unlock()
+		if len(cookies) == 0 {
+			if err := c.login(ctx); err != nil {
+				return nil, err
+			}
+			c.mu.Lock()
+			cookies = append([]*http.Cookie(nil), c.cookies...)
+			c.mu.Unlock()
+		}
+		u := *c.base
+		if decoded, err := url.PathUnescape(path); err == nil {
+			u.Path, u.RawPath = decoded, path
+		} else {
+			u.Path, u.RawPath = path, ""
+		}
+		req, err := http.NewRequestWithContext(ctx, method, u.String(), reader)
+		if err != nil {
+			return nil, err
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for _, ck := range cookies {
+			req.AddCookie(ck)
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			resp.Body.Close()
+			c.mu.Lock()
+			c.cookies = nil
+			c.mu.Unlock()
+			if body != nil {
+				data, _ := json.Marshal(body)
+				reader = strings.NewReader(string(data))
+			}
+			continue
+		}
+		defer resp.Body.Close()
+		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("面板 %s %s 返回 HTTP %d %s", method, path, resp.StatusCode, strings.TrimSpace(string(payload)))
+		}
+		return payload, nil
+	}
+	return nil, errors.New("面板鉴权失效且续期后仍被拒绝")
+}
+
+// RefreshSubscription asks Open-Box to re-fetch one subscription's content.
+func (m *Manager) RefreshSubscription(ctx context.Context, id string) error {
+	if m == nil || m.client == nil {
+		return errors.New("节点治理未配置")
+	}
+	if strings.TrimSpace(id) == "" {
+		return errors.New("缺少订阅 ID")
+	}
+	_, err := m.client.doJSON(ctx, http.MethodPost, "/api/openbox/subscriptions/"+url.PathEscape(id)+"/refresh", map[string]any{})
+	return err
+}
+
+// DeleteSubscription removes one subscription from Open-Box after the caller
+// proves intent by echoing the exact subscription name.
+func (m *Manager) DeleteSubscription(ctx context.Context, id, confirmName string) (SubscriptionDeleteResult, error) {
+	if m == nil || m.client == nil {
+		return SubscriptionDeleteResult{}, errors.New("节点治理未配置")
+	}
+	id = strings.TrimSpace(id)
+	confirmName = strings.TrimSpace(confirmName)
+	if id == "" || confirmName == "" {
+		return SubscriptionDeleteResult{}, errors.New("需要订阅 ID 和确认名称")
+	}
+	subs, err := m.client.subscriptions(ctx)
+	if err != nil {
+		return SubscriptionDeleteResult{}, err
+	}
+	var target *panelSub
+	for i := range subs {
+		if subs[i].ID == id {
+			target = &subs[i]
+			break
+		}
+	}
+	if target == nil {
+		return SubscriptionDeleteResult{}, errors.New("Open-Box 中没有这条订阅")
+	}
+	if ProtectedSubscriptions[target.Name] {
+		return SubscriptionDeleteResult{}, ErrSubscriptionProtected
+	}
+	if confirmName != target.Name {
+		return SubscriptionDeleteResult{}, errors.New("确认名称与订阅名不一致")
+	}
+	if _, err := m.client.doJSON(ctx, http.MethodDelete, "/api/openbox/subscriptions/"+url.PathEscape(id), nil); err != nil {
+		return SubscriptionDeleteResult{}, err
+	}
+	after, err := m.client.subscriptions(ctx)
+	if err == nil {
+		for _, sub := range after {
+			if sub.ID == id {
+				return SubscriptionDeleteResult{ID: id, Name: target.Name}, errors.New("Open-Box 仍报告该订阅，删除未生效")
+			}
+		}
+	}
+	m.audit(map[string]any{"at": time.Now().UTC().Format(time.RFC3339), "action": "subscription_delete",
+		"id": id, "name": target.Name})
+	return SubscriptionDeleteResult{ID: id, Name: target.Name, Deleted: true}, nil
+}
+
+func (m *Manager) audit(entry map[string]any) {
+	dir := os.Getenv("GOVERNANCE_DATA_DIR")
+	if dir == "" {
+		return
+	}
+	path := filepath.Join(dir, "audit.jsonl")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	line, err := json.Marshal(entry)
+	if err == nil {
+		_, _ = f.Write(append(line, '\n'))
+	}
+}

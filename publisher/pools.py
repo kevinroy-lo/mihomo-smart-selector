@@ -466,6 +466,81 @@ def stable_output_name(state, fingerprint, source_class, region_name):
     return name
 
 
+# ── 命名 v2：来源-地区序号[-特征] · 业务 ──────────────────────────────────
+# STEWARD_NAMING_V2=on 时启用。来源取订阅别名（Open-Box 订阅名 / 公益上游简称），
+# 特征从节点原始名识别（专线 / 家宽 / IPv6 / 0.5x / 中转 / TUD / BGP）。
+NAMING_V2 = str(os.getenv('STEWARD_NAMING_V2', 'off')).strip().lower() in ('1', 'on', 'true', 'yes')
+FEATURE_PATTERNS = (
+    ('专线', ('iplc', 'iepl', '专线', '專線')),
+    ('家宽', ('家宽', '家寬', '家庭宽带')),
+    ('IPv6', ('ipv6',)),
+    ('0.5x', ('0.5x', '0.5倍', '0.5×')),
+    ('中转', ('中转', '中轉')),
+    ('TUD', ('tud',)),
+    ('BGP', ('bgp',)),
+)
+
+
+def node_alias(value, limit=12):
+    """Short display alias for a subscription name."""
+    text = str(value or '').strip()
+    text = re.split(r'[（(|\s]', text)[0].strip()
+    return text[:limit]
+
+
+def node_feature(name):
+    """Pick one feature keyword from the node's original display name."""
+    text = str(name or '').lower()
+    for label, words in FEATURE_PATTERNS:
+        if any(word in text for word in words):
+            return label
+    return ''
+
+
+def naming_prefix(state, nodes, key, source_class):
+    """Naming v2 source prefix: subscription alias, else public upstream alias."""
+    sid = nodes[key][0] if isinstance(nodes.get(key), (tuple, list)) and nodes.get(key) else None
+    source = state.get('sources', {}).get(sid, {}) if sid else {}
+    owner = source.get('subscription_nodes') or {}
+    subscriptions = source.get('subscriptions') or {}
+    sub = subscriptions.get(owner.get(key) or '')
+    if isinstance(sub, dict):
+        alias = node_alias(sub.get('name'))
+        if alias:
+            return alias
+    if source_class == '公益':
+        raw = str(nodes[key][1].get('name') or '')
+        if '|' in raw:
+            tail = re.sub(r'-(free-nodes|free|nodes)$', '', raw.rsplit('|', 1)[1].strip())
+            upstream = node_alias(tail)
+            if upstream:
+                return '公益-' + upstream
+    return source_class
+
+
+def stable_output_name_v2(state, fingerprint, prefix, region_name, feature=''):
+    """Stable v2 identity: `别名-地区01[-特征]`; registry keeps the base name."""
+    registry = state.setdefault('published_names', {})
+    base = f'{prefix}-{region_name}'
+    existing = registry.get(fingerprint)
+    if isinstance(existing, str) and existing.startswith(base) and existing[len(base):].isdigit():
+        name = existing
+    else:
+        next_numbers = state.setdefault('published_name_next', {})
+        used = [
+            int(value[len(base):])
+            for value in registry.values()
+            if isinstance(value, str) and value.startswith(base) and value[len(base):].isdigit()
+        ]
+        number = max(int(next_numbers.get(base, 1)), max(used, default=0) + 1)
+        name = f'{base}{number:02d}'
+        registry[fingerprint] = name
+        next_numbers[base] = number + 1
+    if feature and len(name) + 1 + len(feature) <= 40:
+        return f'{name}-{feature}'
+    return name
+
+
 def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6, policies=None):
     # A policy document is deliberately an optional overlay. Existing source
     # configurations keep their legacy labels until the operator saves the new
@@ -626,13 +701,22 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         if source_class not in ('公益', '自有'):
             source_class = '自有' if source_class.lower() in ('openbox', 'open-box', 'custom') else '公益'
         region_name = REGION_NAMES.get(str(nodes[key][2] or '').upper(), '其他')
-        identity_name = stable_output_name(state, fp, source_class, region_name)
         business_tags = _business_policy_names(policy_specs, verified)
         suffix = ' · ' + '+'.join(business_tags) if business_tags else ''
-        output['name'] = identity_name + suffix
-        while output['name'] in names:
-            identity_name = f'{source_class}-{region_name}-{len(names) + 1:02d}'
+        if NAMING_V2:
+            prefix = naming_prefix(state, nodes, key, source_class)
+            feature = node_feature(proxy.get('name'))
+            identity_name = stable_output_name_v2(state, fp, prefix, region_name, feature)
             output['name'] = identity_name + suffix
+            while output['name'] in names:
+                identity_name = f'{prefix}-{region_name}{len(names) + 1:02d}' + (f'-{feature}' if feature else '')
+                output['name'] = identity_name + suffix
+        else:
+            identity_name = stable_output_name(state, fp, source_class, region_name)
+            output['name'] = identity_name + suffix
+            while output['name'] in names:
+                identity_name = f'{source_class}-{region_name}-{len(names) + 1:02d}'
+                output['name'] = identity_name + suffix
         names.add(output['name'])
         selection[-1]['output_name'] = output['name']
         sr.append(normalize(output))

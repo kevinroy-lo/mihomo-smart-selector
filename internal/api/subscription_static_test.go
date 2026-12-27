@@ -19,7 +19,7 @@ func TestSubscriptionPage(t *testing.T) {
 	s := &Server{static: h}
 	for path, marker := range map[string]string{
 		"/":                          "Node Steward · 节点管家",
-		"/subscriptions/manage.html": "/#/subscriptions",
+		"/subscriptions/manage.html": "/#/home",
 		"/subscriptions/status.html": "status.js",
 		"/subscriptions/status.js":   "/api/v1/subscriptions",
 	} {

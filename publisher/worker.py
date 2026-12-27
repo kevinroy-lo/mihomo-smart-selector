@@ -2,7 +2,7 @@ import os, time, json, secrets, tempfile, subprocess, fcntl, hashlib, ipaddress,
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from pools import BREAKER_WINDOW, SERVICES, normalize, ident, proxy_ident, publish, publish_with_policies_details, current_base, due, record, rank, _rank_for, valid, health_summary
+from pools import BREAKER_WINDOW, SERVICES, normalize, ident, proxy_ident, publish, publish_with_policies_details, current_base, due, record, rank, _rank_for, valid, health_summary, publish_tier
 import re, http.cookiejar
 from formats import parse_payload, singbox_outbound
 TARGETS={'base':('https://www.gstatic.com/generate_204',204),'youtube':('https://www.youtube.com/generate_204',204),'spotify':('https://open.spotify.com/',200),'chatgpt':('https://chatgpt.com/',200),'gemini':('https://gemini.google.com/',200),'claude':('https://claude.ai/robots.txt',200)}
@@ -118,6 +118,117 @@ def write_publication_artifacts(folder, snapshot, selection, state, cfg, nodes, 
         history=[]
     history.append({key:artifact[key] for key in ('revision','at','expires','counts','total','cooling','source_revision')})
     atomic(history_path,history[-30:])
+
+
+SUB_HISTORY_DAYS=30
+
+
+def _subscription_state(candidates,healthy,expire_at,used,total,enabled,now):
+    if enabled:return 'paused'
+    if expire_at and expire_at<now:return 'expired'
+    if total and used>=total:return 'expired'
+    if not candidates or not healthy:return 'dead'
+    if healthy/max(1,candidates)<0.25:return 'degraded'
+    return 'ok'
+
+
+def write_subscriptions(folder,state,now,selection,cfg,policies):
+    """Per-subscription health metrics for the panel, without credentials.
+
+    Reads the source caches/evidence already in state; writes
+    subscriptions.json (current) and subscription-history.json (daily rollup
+    used for multi-day ratios). Never invents probe results.
+    """
+    business_ids={str(item.get('id')) for item in (policies or [])
+                  if item.get('services') or item.get('custom_targets')}
+    by_key={row.get('key'):row for row in (selection or []) if row.get('key')}
+    rows=[]
+    for spec in cfg.get('sources',[]):
+        if spec.get('enabled',True) is not True:continue
+        sid=ident(spec['url']);source=state['sources'].get(sid)
+        if not source:continue
+        cache=source.get('cache') or {}
+        evidence=state.get('nodes',{})
+        meta=source.get('subscriptions') or {}
+        owner=source.get('subscription_nodes') or {}
+        label=str(source.get('label') or spec.get('name') or sid)
+        src_host=''
+        try:src_host=url.urlsplit(str(spec.get('url') or '')).hostname or ''
+        except ValueError:src_host=''
+
+        def aggregate(keys):
+            tested=healthy=tier2=0;per={}
+            for key in keys:
+                ev=evidence.get(key) or {}
+                if health_summary(ev,'base').get('attempts'):tested+=1
+                if not source.get('level') and current_base(source,ev,now):healthy+=1
+                if publish_tier(source,ev,now)>=2:tier2+=1
+                row=by_key.get(key)
+                if row:
+                    for pid in (row.get('verified_policies') or []):
+                        if pid in business_ids:per[pid]=per.get(pid,0)+1
+            return tested,healthy,tier2,per
+
+        if meta:
+            keys_by={}
+            for key in cache:
+                sub=owner.get(key)
+                if sub in meta:keys_by.setdefault(sub,[]).append(key)
+            for sub,info in meta.items():
+                keys=keys_by.get(sub,[])
+                tested,healthy,tier2,per=aggregate(keys)
+                used=int(info.get('trafficUsed') or 0);total=int(info.get('trafficTotal') or 0)
+                expire=int(info.get('expireAt') or 0)
+                enabled=bool(info.get('enabled'))
+                row=dict(id=str(sub),name=str(info.get('name') or sub),host=str(info.get('host') or ''),
+                         kind='openbox',source=sid,enabled=enabled,
+                         candidates=len(keys),tested=tested,healthy=healthy,tier2=tier2,
+                         business=per,business_total=sum(1 for key in keys if by_key.get(key) and
+                             set(by_key[key].get('verified_policies') or []) & business_ids),
+                         expire_at=expire,traffic=dict(used=used,total=total),
+                         updated_at=int(info.get('updatedAt') or 0),
+                         refresh=dict(at=int(source.get('at',0)),ok=not bool(source.get('errors')),
+                                      error=str(info.get('error') or '')),
+                         state=_subscription_state(len(keys),healthy,expire,used,total,enabled,now))
+                rows.append(row)
+        else:
+            keys=list(cache)
+            tested,healthy,tier2,per=aggregate(keys)
+            rows.append(dict(id=sid,name=label,host=src_host,kind='public',source=sid,enabled=True,
+                             candidates=len(keys),tested=tested,healthy=healthy,tier2=tier2,
+                             business=per,business_total=sum(1 for key in keys if by_key.get(key) and
+                                 set(by_key[key].get('verified_policies') or []) & business_ids),
+                             expire_at=0,traffic=dict(used=0,total=0),updated_at=int(source.get('at',0)),
+                             refresh=dict(at=int(source.get('at',0)),ok=not bool(source.get('errors')),
+                                          error=''),
+                             state=_subscription_state(len(keys),healthy,0,0,0,False,now)))
+    history_path=folder/'subscription-history.json'
+    try:
+        history=json.loads(history_path.read_text(encoding='utf-8'))
+        if not isinstance(history,dict):history={}
+    except (FileNotFoundError,json.JSONDecodeError,OSError):
+        history={}
+    day=time.strftime('%Y-%m-%d',time.localtime(now))
+    today={}
+    for row in rows:
+        today[row['id']]=dict(candidates=row['candidates'],healthy=row['healthy'],
+                              tier2=row['tier2'],business=row['business_total'])
+    history[day]=today
+    keep=sorted(history)[-SUB_HISTORY_DAYS:]
+    history={k:history[k] for k in keep}
+    for row in rows:
+        recent=[history[d][row['id']] for d in keep[-7:] if row['id'] in history.get(d,{})]
+        if recent:
+            n=len(recent)
+            row['ratios']=dict(days=n,
+                availability=round(sum(x['healthy']/max(1,x['candidates']) for x in recent)/n,3),
+                stable=round(sum(x['tier2']/max(1,x['candidates']) for x in recent)/n,3),
+                business=round(sum(x['business']/max(1,x['candidates']) for x in recent)/n,3))
+        else:
+            row['ratios']=dict(days=0,availability=0,stable=0,business=0)
+        row['history']=[dict(d=d,**history[d][row['id']]) for d in keep if row['id'] in history.get(d,{})]
+    atomic(history_path,history)
+    atomic(folder/'subscriptions.json',dict(at=now,window=dict(days=len(keep)),subscriptions=rows))
 
 
 POLICY_REGIONS={'','US','HK','JP','SG','TW','KR','UK','DE','CN'}
@@ -592,23 +703,35 @@ def openbox_catalog(spec, now):
     # subscriptions remain owned by Open-Box's kernel and probe allocation.
     def load(item):
         try:
-            return item,_openbox_subscription_nodes(client,base,item)
+            return item,_openbox_subscription_nodes(client,base,item),''
         except Exception as exc:
             print('Open-Box subscription refresh failed:',type(exc).__name__,flush=True)
-            return item,[]
-    def describe(item,nodes):
+            return item,[],type(exc).__name__
+    def describe(item,nodes,error=''):
         key=str(item.get('id') or item.get('name') or '').strip()
         source_url=_subscription_source_url(item)
         host=url.urlsplit(source_url).hostname if source_url else ''
+        usage=item.get('usage') if isinstance(item.get('usage'),dict) else {}
+        try:
+            used=int(usage.get('download') or 0)+int(usage.get('upload') or 0)
+        except (TypeError,ValueError):
+            used=0
+        def _int(value):
+            try:
+                return int(value or 0)
+            except (TypeError,ValueError):
+                return 0
         return key,dict(id=key,name=str(item.get('name') or key).strip(),
                         enabled=item.get('enabled',True) is not False,host=host or '本地内容',
-                        nodeCount=len(nodes))
+                        nodeCount=len(nodes),error=str(error or ''),
+                        expireAt=_int(usage.get('expire')),trafficTotal=_int(usage.get('total')),
+                        trafficUsed=used,updatedAt=_int(item.get('updatedAt')))
     out={};attribution={};meta={};sid=ident(spec['url'])
     # Source-level concurrency keeps the first post-migration refresh below
     # the worker's tick interval without flooding the low-power router.
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for item,parsed in pool.map(load,subscriptions):
-            key,info=describe(item,parsed)
+        for item,parsed,error in pool.map(load,subscriptions):
+            key,info=describe(item,parsed,error)
             if not key:continue
             meta[key]=info
             if not parsed:continue
@@ -1307,6 +1430,7 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
     if policies:
         atomic(folder/'pool.json',pool_view(nodes,state,now,selection or [],cfg))
         write_publication_artifacts(folder,snap,selection or [],state,cfg,nodes,policies)
+        write_subscriptions(folder,state,now,selection or [],cfg,policies)
         atomic(file,state)
     return snap
 

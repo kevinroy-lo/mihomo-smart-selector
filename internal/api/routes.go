@@ -18,6 +18,8 @@ func (s *Server) route(writer http.ResponseWriter, request *http.Request) {
 	switch {
 	case request.URL.Path == "/api/v1/subscriptions/sources" || request.URL.Path == "/api/v1/subscriptions/links":
 		s.manageSources(writer, request)
+	case request.URL.Path == "/api/v1/subscriptions/overview" || strings.HasPrefix(request.URL.Path, "/api/v1/subscriptions/openbox/"):
+		s.subscriptionsAction(writer, request)
 	case request.URL.Path == "/api/v1/publication" && request.Method == http.MethodGet:
 		if s.config.APIToken == "" || subtleToken(request, s.config.APIToken) != 1 {
 			writeError(writer, http.StatusUnauthorized, "unauthorized")
