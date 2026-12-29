@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { APIError } from '../../shared/api/api'
 import { refreshOpenBoxSubscription } from '../api'
 import { Icon, STATE_LABEL, BIZ_ORDER, BIZ_LABEL, ago, pct } from '../shared'
 import SubCard from '../components/SubCard.vue'
@@ -11,13 +12,17 @@ const props = defineProps<{
   loading: boolean
   attention: boolean
 }>()
-const emit = defineEmits<{ open: [id: string]; change: [] }>()
+const emit = defineEmits<{
+  open: [id: string]
+  change: []
+  removed: [id: string, notice: string]
+}>()
 
 const tab = ref<'all' | 'ok' | 'degraded' | 'bad'>('all')
 const query = ref('')
 const selected = ref<string[]>([])
 const receipts = ref<
-  { id: string; name: string; status: 'ok' | 'failed' | 'pending'; error?: string }[]
+  { id: string; name: string; status: 'ok' | 'failed' | 'pending' | 'gone'; error?: string }[]
 >([])
 const confirming = ref(false)
 const attentionOnly = computed(() => props.attention)
@@ -35,6 +40,10 @@ const selectedRows = computed(() =>
 const receiptDialog = ref<HTMLDialogElement | null>(null)
 
 const all = computed(() => props.overview?.subscriptions || [])
+watch(all, (rows) => {
+  const ids = new Set(rows.map((s) => s.id))
+  selected.value = selected.value.filter((id) => ids.has(id))
+})
 const scopedRows = computed(() => {
   let rows = all.value.slice()
   if (attentionOnly.value)
@@ -88,7 +97,11 @@ async function runBatch() {
   try {
     for (const row of receipts.value) {
       if (disposed) return
-      if (row.status === 'ok') continue
+      if (row.status === 'ok' || row.status === 'gone') continue
+      if (!all.value.some((s) => s.id === row.id)) {
+        row.status = 'gone'
+        continue
+      }
       row.status = 'pending'
       row.error = undefined
       try {
@@ -96,6 +109,15 @@ async function runBatch() {
         if (!result.refreshed) throw new Error('上游未确认刷新')
         row.status = 'ok'
       } catch (e) {
+        if (
+          e instanceof APIError &&
+          (e.status === 404 || e.status === 410) &&
+          /订阅|subscription/i.test(e.message)
+        ) {
+          row.status = 'gone'
+          emit('removed', row.id, `「${row.name}」在 Open-Box 中已不存在，已移出列表。`)
+          continue
+        }
         row.status = 'failed'
         row.error = e instanceof Error ? e.message : '刷新失败'
       }
@@ -310,7 +332,13 @@ const TABS: [string, string][] = [
         :key="r.id"
         >{{ r.name }} ·
         {{
-          r.status === 'ok' ? '已受理' : r.status === 'failed' ? '失败：' + r.error : '等待中'
+          r.status === 'gone'
+            ? '已不存在，已移出列表'
+            : r.status === 'ok'
+              ? '已受理'
+              : r.status === 'failed'
+                ? '失败：' + r.error
+                : '等待中'
         }}</div
       ></div
     ><div class="d-foot"
@@ -321,7 +349,7 @@ const TABS: [string, string][] = [
         >关闭</button
       ><button
         class="btn primary"
-        :disabled="confirming || receipts.every((r) => r.status === 'ok')"
+        :disabled="confirming || receipts.every((r) => r.status === 'ok' || r.status === 'gone')"
         @click="receipts.some((r) => r.status === 'failed') ? retryBatch() : runBatch()"
         >{{
           confirming

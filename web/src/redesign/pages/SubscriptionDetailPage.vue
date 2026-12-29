@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { APIError } from '../../shared/api/api'
 import { Icon, STATE_LABEL, BIZ_ORDER, BIZ_LABEL, ago, pct } from '../shared'
 import type { SubscriptionsOverview, Publication, Pool, PoolNode } from '../api'
 import { deleteOpenBoxSubscription, refreshOpenBoxSubscription } from '../api'
@@ -11,7 +12,7 @@ const props = defineProps<{
   subId: string
   now: number
 }>()
-const emit = defineEmits<{ change: []; back: [] }>()
+const emit = defineEmits<{ change: []; back: []; removed: [id: string, notice: string] }>()
 
 const sub = computed(() => props.overview?.subscriptions.find((s) => s.id === props.subId) || null)
 const nodes = computed<PoolNode[]>(() => {
@@ -30,16 +31,27 @@ const error = ref('')
 const refreshAccepted = ref(false)
 
 async function refresh() {
-  if (!sub.value) return
+  if (!sub.value || busy.value || deleting.value) return
+  const { id, name } = sub.value
+  message.value = ''
   busy.value = 'refresh'
   error.value = ''
   refreshAccepted.value = false
   try {
-    await refreshOpenBoxSubscription(sub.value.id)
+    const result = await refreshOpenBoxSubscription(id)
+    if (!result.refreshed) throw new Error('上游未确认刷新')
     message.value = 'Open-Box 已受理刷新请求；Feed 尚未确认重新读取'
     refreshAccepted.value = true
     emit('change')
   } catch (e) {
+    if (
+      e instanceof APIError &&
+      (e.status === 404 || e.status === 410) &&
+      /订阅|subscription/i.test(e.message)
+    ) {
+      emit('removed', id, `「${name}」在 Open-Box 中已不存在，已移出列表。`)
+      return
+    }
     error.value = e instanceof Error ? e.message : '刷新失败'
   } finally {
     busy.value = ''
@@ -56,14 +68,15 @@ function openDelete() {
 }
 async function confirmDelete() {
   if (!sub.value || confirmName.value.trim() !== sub.value.name) return
+  if (deleting.value || busy.value) return
+  const { id, name } = sub.value
   deleting.value = true
   error.value = ''
   try {
-    await deleteOpenBoxSubscription(sub.value.id, confirmName.value.trim())
-    message.value = '已删除订阅「' + sub.value.name + '」'
+    const result = await deleteOpenBoxSubscription(id, name)
+    if (result.id !== id || !result.deleted) throw new Error('删除结果未确认，请重新读取订阅列表')
     dialog.value?.close()
-    emit('change')
-    emit('back')
+    emit('removed', id, `已删除「${name}」。节点和发布结果以 Feed 后续更新为准。`)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '删除失败'
   } finally {
@@ -356,8 +369,7 @@ const trend = computed(() => {
         <div class="t">
           <b>删除这条订阅</b>
           <span
-            >从 Open-Box
-            删除该订阅记录，其节点立即退出候选池；已发布节点会在下一轮发布时移除。</span
+            >从 Open-Box 删除该订阅记录，Feed 重读后更新候选池；其他订阅也提供的节点可能保留。</span
           >
         </div>
         <button
@@ -370,6 +382,7 @@ const trend = computed(() => {
 
     <dialog
       ref="dialog"
+      @cancel="deleting && $event.preventDefault()"
       class="confirm"
     >
       <div class="d-head"
@@ -404,6 +417,7 @@ const trend = computed(() => {
       <div class="d-foot">
         <button
           class="btn"
+          :disabled="deleting"
           @click="dialog?.close()"
           >取消</button
         >
@@ -420,7 +434,7 @@ const trend = computed(() => {
 
   <template v-else>
     <header class="head">
-      <div><p class="eyebrow">Subscriptions</p><h1>找不到这条订阅</h1></div>
+      <div><p class="eyebrow">Subscriptions</p><h1>订阅已移除或暂不可用</h1></div>
       <div class="head-actions"
         ><a
           class="btn"

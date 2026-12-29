@@ -52,6 +52,19 @@ const NAVIDS = [
 ]
 
 const overview = ref<SubscriptionsOverview | null>(null)
+// A confirmed deletion must not be undone by an older in-flight or cached Feed response.
+const removedIds = new Set<string>()
+const removalNotice = ref('')
+function withoutRemoved(snapshot: SubscriptionsOverview) {
+  return { ...snapshot, subscriptions: snapshot.subscriptions.filter((s) => !removedIds.has(s.id)) }
+}
+function removeRow(id: string, notice: string) {
+  removedIds.add(id)
+  if (overview.value) overview.value = withoutRemoved(overview.value)
+  removalNotice.value = notice
+  if (detail.value && route.value.arg === id) location.replace('#/subscriptions')
+  void load(true)
+}
 const publication = ref<Publication | null>(null)
 const pool = ref<Pool | null>(null)
 const policies = ref<PolicyDocument | null>(null)
@@ -92,7 +105,11 @@ async function load(afterWrite = false) {
     }
   }
   await Promise.all([
-    update('订阅', getOverview, overview),
+    update('订阅', getOverview, {
+      set value(value: SubscriptionsOverview | null) {
+        overview.value = value && withoutRemoved(value)
+      },
+    }),
     update('发布', getPublication, publication),
     update('节点池', getPool, pool),
     update('策略', getPolicies, policies),
@@ -118,6 +135,8 @@ function logout() {
   loading.value = false
   checked.value = ''
   failures.value = []
+  removedIds.clear()
+  removalNotice.value = ''
   signOut()
   overview.value = null
   publication.value = null
@@ -271,12 +290,25 @@ watch(access, (v) => {
           v-else
           :data-screen="route.page"
         >
+          <div
+            v-if="removalNotice && route.page === 'subscriptions' && !detail"
+            role="status"
+            class="signal-status"
+            ><span>{{ removalNotice }}</span
+            ><button
+              class="link"
+              @click="removalNotice = ''"
+              >知道了</button
+            ></div
+          >
           <template v-if="detail">
             <SubscriptionDetailPage
               :overview="overview"
               :publication="publication"
               :pool="pool"
+              :key="route.arg"
               :sub-id="route.arg"
+              @removed="removeRow"
               :now="now"
               @change="load(true)"
               @back="go('subscriptions')"
@@ -285,6 +317,7 @@ watch(access, (v) => {
           <KeepAlive
             ><SubscriptionsPage
               v-if="!detail && route.page === 'subscriptions'"
+              @removed="removeRow"
               :attention="route.arg === 'attention'"
               :overview="overview"
               :now="now"

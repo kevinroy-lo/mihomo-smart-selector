@@ -7,6 +7,11 @@ try {
   const page = await browser.newPage()
   const errors = []
   const writes = []
+  let missing = false,
+    deleted = false
+  const fixture = JSON.parse(
+    await readFile(join(process.env.SNAPSHOT, 'overview.json'), 'utf8'),
+  ).subscriptions.filter((s) => s.kind === 'openbox')
   page.setDefaultTimeout(5500)
   page.on('pageerror', (e) => errors.push(e.message))
   let broken = false,
@@ -17,6 +22,16 @@ try {
     if (u.origin !== 'http://signal.test') return route.abort()
     if (path.startsWith('/api/')) {
       if (route.request().method() === 'POST') {
+        if (path.endsWith('/delete')) {
+          assert.equal(path, `/api/v1/subscriptions/openbox/${fixture[0].id}/delete`)
+          assert.equal(route.request().postDataJSON().confirm, fixture[0].name)
+          deleted = true
+          return route.fulfill({
+            json: { id: fixture[0].id, name: fixture[0].name, deleted: true },
+          })
+        }
+        if (missing)
+          return route.fulfill({ status: 404, json: { error: 'Open-Box 中没有这条订阅' } })
         assert.match(path, /^\/api\/v1\/subscriptions\/openbox\/[^/]+\/refresh$/)
         writes.push(path)
         if (writes.length === 2)
@@ -99,6 +114,30 @@ try {
   console.log(
     'Validated attention route, batch confirm, retry only failed item, and node comparison',
   )
+  await page.goto('http://signal.test/#/subscriptions/' + fixture[0].id)
+  await page.getByRole('button', { name: '删除', exact: true }).click()
+  await page.locator('#confirmName').fill(fixture[0].name)
+  await page.getByRole('dialog').getByRole('button', { name: '删除订阅' }).click()
+  await page.waitForURL('**/#/subscriptions')
+  await page.locator('.signal-status[aria-busy=false]').waitFor()
+  assert.ok(deleted)
+  assert.equal(
+    await page.getByRole('checkbox', { name: '选择刷新 ' + fixture[0].name, exact: true }).count(),
+    0,
+  )
+  missing = true
+  await page.goto('http://signal.test/#/subscriptions/' + fixture[1].id)
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await page.waitForURL('**/#/subscriptions')
+  await page
+    .getByText(/已移出列表/)
+    .first()
+    .waitFor()
+  assert.equal(
+    await page.getByRole('checkbox', { name: '选择刷新 ' + fixture[1].name, exact: true }).count(),
+    0,
+  )
+  console.log('PASS deletion with stale snapshot + missing detail recovery')
   await page.emulateMedia({ reducedMotion: 'reduce' })
   assert.equal(
     await page.locator('.signal-reload').evaluate((e) => getComputedStyle(e).transitionDuration),

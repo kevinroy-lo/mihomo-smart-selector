@@ -2,11 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Uddoo/mihomo-smart-selector/internal/governance"
 )
 
 // subscriptionsAction handles the new panel routes for the redesigned
@@ -37,6 +40,11 @@ func (s *Server) subscriptionsAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "subscriptions unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if s.governance != nil {
+			if inventory, at := s.governance.SubscriptionInventory(); inventory != nil {
+				raw = filterSubscriptionOverview(raw, inventory, at.Unix())
+			}
+		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_, _ = w.Write(raw)
 		return
@@ -59,7 +67,7 @@ func (s *Server) subscriptionsAction(w http.ResponseWriter, r *http.Request) {
 	switch action {
 	case "refresh":
 		if err := s.governance.RefreshSubscription(r.Context(), id); err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
+			writeSubscriptionError(w, id, http.StatusBadGateway, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"id": id, "refreshed": true})
@@ -75,13 +83,56 @@ func (s *Server) subscriptionsAction(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err := s.governance.DeleteSubscription(r.Context(), id, body.Confirm)
 		if err != nil {
-			status := http.StatusConflict
-			if err.Error() == "该订阅受保护，不能从面板删除" {
-				status = http.StatusForbidden
+			if result.Deleted {
+				writeJSON(w, http.StatusBadGateway, map[string]any{"id": id, "deleted": true, "error": err.Error()})
+				return
 			}
-			writeError(w, status, err.Error())
+			writeSubscriptionError(w, id, http.StatusConflict, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, result)
 	}
+}
+
+func writeSubscriptionError(w http.ResponseWriter, id string, status int, err error) {
+	if errors.Is(err, governance.ErrSubscriptionNotFound) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"id": id, "code": "subscription_not_found", "error": err.Error()})
+		return
+	}
+	if errors.Is(err, governance.ErrSubscriptionProtected) {
+		status = http.StatusForbidden
+	}
+	writeError(w, status, err.Error())
+}
+
+// Filter only Open-Box rows older than the reconciled panel inventory. The
+// overview timestamp is regenerated every tick, so compare source refresh.at.
+func filterSubscriptionOverview(raw []byte, inventory map[string]string, at int64) []byte {
+	var doc map[string]json.RawMessage
+	var rows []json.RawMessage
+	if json.Unmarshal(raw, &doc) != nil || json.Unmarshal(doc["subscriptions"], &rows) != nil {
+		return raw
+	}
+	kept := rows[:0]
+	for _, item := range rows {
+		var row struct {
+			ID      string `json:"id"`
+			Kind    string `json:"kind"`
+			Refresh struct {
+				At int64 `json:"at"`
+			} `json:"refresh"`
+		}
+		if json.Unmarshal(item, &row) == nil && row.Kind == "openbox" && row.ID != "" && row.Refresh.At <= at {
+			if _, present := inventory[row.ID]; !present {
+				continue
+			}
+		}
+		kept = append(kept, item)
+	}
+	if len(kept) == len(rows) {
+		return raw
+	}
+	doc["subscriptions"], _ = json.Marshal(kept)
+	filtered, _ := json.Marshal(doc)
+	return filtered
 }
