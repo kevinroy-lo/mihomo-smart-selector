@@ -705,34 +705,26 @@ def _openbox_share_items(client,base,items,source_url,source_content,source_name
 
 
 def _openbox_subscription_nodes(client,base,subscription):
+    """Read one subscription through Open-Box's parsed-node API only.
+
+    Open-Box owns subscription fetching, DNS handling, format parsing and
+    canonical node tags.  Steward must not fall back to fetching the raw URL:
+    doing so creates a second DNS/parser path and can see Open-Box Fake-IP.
+    The subscription's original name remains in the returned source metadata.
+    """
     source_name=str(subscription.get('name') or 'Open-Box source').strip()
     source_url=_subscription_source_url(subscription)
     source_content=str(subscription.get('content') or '').strip()
-    if source_url or source_content:
-        try:
-            # Open-Box's preview/share path carries the operator's canonical
-            # renamed tag. It must win over the raw upstream payload.
-            preview=_openbox_preview(client,base,source_url,source_content)
-            items=[item for item in preview['nodes'] if isinstance(item,dict)]
-            nodes=_openbox_share_items(client,base,items,source_url,source_content,source_name)
-            if nodes:
-                return nodes
-            raise ValueError('Open-Box returned no complete renamed nodes')
-        except Exception:
-            # If direct URL preview fails, download once and route the payload
-            # back through Open-Box's content preview/share path. Never parse
-            # raw upstream names directly into the managed catalog.
-            if source_url:
-                raw=fetch(source_url)
-                source_content=raw.decode('utf-8-sig')
-                preview=_openbox_preview(client,base,'',source_content)
-                items=[item for item in preview['nodes'] if isinstance(item,dict)]
-                nodes=_openbox_share_items(client,base,items,'',source_content,source_name)
-                if nodes:
-                    return nodes
-                raise ValueError('Open-Box returned no renamed nodes after URL fallback')
-            raise
-    raise ValueError('Open-Box subscription has no URL or local content')
+    if not (source_url or source_content):
+        raise ValueError('Open-Box subscription has no URL or local content')
+    # Preview/share is the single source of truth for parsed node fields and
+    # canonical names.  Do not call fetch() here, even when preview fails.
+    preview=_openbox_preview(client,base,source_url,source_content)
+    items=[item for item in preview['nodes'] if isinstance(item,dict)]
+    nodes=_openbox_share_items(client,base,items,source_url,source_content,source_name)
+    if not nodes:
+        raise ValueError('Open-Box returned no complete renamed nodes')
+    return nodes
 
 
 def openbox_catalog(spec, now):
