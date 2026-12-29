@@ -172,8 +172,10 @@ def write_subscriptions(folder,state,now,selection,cfg,policies):
         if meta:
             keys_by={}
             for key in cache:
-                sub=owner.get(key)
-                if sub in meta:keys_by.setdefault(sub,[]).append(key)
+                raw=owner.get(key)
+                subs=raw if isinstance(raw,list) else [raw]
+                for sub in subs:
+                    if sub in meta:keys_by.setdefault(sub,[]).append(key)
             for sub,info in meta.items():
                 keys=keys_by.get(sub,[])
                 tested,healthy,tier2,per=aggregate(keys)
@@ -784,7 +786,12 @@ def openbox_catalog(spec, now):
                 sub=entries(yaml.safe_dump({'proxies':parsed},allow_unicode=True,sort_keys=False).encode(),sid)
             except ValueError:
                 continue
-            for node_key in sub:attribution[node_key]=key
+            # Keep every subscription ownership. A node can be identical
+            # across two subscriptions; the catalog key is deduplicated, but
+            # the panel must count that node under both original names.
+            for node_key in sub:
+                owners=attribution.setdefault(node_key,[])
+                if key not in owners:owners.append(key)
             out.update(sub)
             meta[key]['nodeCount']=len(sub)
     if not out:raise ValueError('Open-Box produced no convertible subscription nodes')
@@ -830,15 +837,28 @@ def retain_public_probe_history(sid, source, parsed, evidence, now):
     return moved
 
 
-def catalog(cfg,state,now,get=fetch):
+def _openbox_refresh_request(folder):
+    path=folder/'managed'/'openbox-refresh-request.json'
+    try:
+        request=json.loads(path.read_text(encoding='utf-8'))
+    except (FileNotFoundError,json.JSONDecodeError,OSError):
+        return set()
+    ids=request.get('subscription_ids',[]) if isinstance(request,dict) else []
+    return {str(item).strip() for item in ids if str(item).strip()}
+
+
+def catalog(cfg,state,now,get=fetch,force_openbox_ids=None):
     live={};sources=state['sources'];active=set()
+    force_openbox_ids=set(force_openbox_ids or ())
     for spec in cfg['sources']:
         if spec.get('enabled',True) is not True:continue
         sid=ident(spec['url']);active.add(sid);s=sources.setdefault(sid,{})
         s['class']=str(spec.get('source_class') or ('自有' if spec.get('kind') == 'openbox' else '公益'))
         s['label']=str(spec.get('name') or s['class'])
         if spec.get('kind')=='openbox' or str(spec.get('id','')).lower().startswith('openbox') or str(spec.get('name','')).lower().startswith('open-box'):
-            if now>=s.get('next',0):
+            known_ids={str(item) for item in (s.get('subscriptions') or {})}
+            forced=bool(known_ids & force_openbox_ids)
+            if forced or now>=s.get('next',0):
                 try:
                     parsed,attribution,subscriptions=openbox_catalog(spec,now)
                     previous=s.get('cache',{})
@@ -1393,7 +1413,13 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
     # An invalid policy document is an operator-visible stop condition. Do not
     # consume requests, probe nodes, or replace the last known-good publication.
     if policies is None:return None
-    nodes=catalog(cfg,state,now,get)
+    refresh_ids=_openbox_refresh_request(folder)
+    nodes=catalog(cfg,state,now,get,refresh_ids)
+    if refresh_ids:
+        # Open-Box has already completed the upstream refresh before this
+        # marker is written.  The marker only bridges that event to Feed;
+        # consume it after catalog() has re-read the parsed node snapshot.
+        (folder/'managed'/'openbox-refresh-request.json').unlink(missing_ok=True)
     custom_specs=_custom_target_specs(policies)
     target_regions={}
     for policy in policies:
@@ -1428,14 +1454,16 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
                 owner=s.get('subscription_nodes') or {}
                 counts={}
                 for k in selected:
-                    key=owner.get(k)
-                    if not key:continue
-                    item=counts.setdefault(key,[0,0,0])
-                    item[0]+=1
+                    raw=owner.get(k)
+                    keys=raw if isinstance(raw,list) else [raw]
                     evidence=state['nodes'].get(k,{})
                     attempts=health_summary(evidence,'base').get('attempts',0)
-                    if attempts:item[2]+=1
-                    if not s.get('level') and current_base(s,evidence,now):item[1]+=1
+                    for key in keys:
+                        if not key:continue
+                        item=counts.setdefault(key,[0,0,0])
+                        item[0]+=1
+                        if attempts:item[2]+=1
+                        if not s.get('level') and current_base(s,evidence,now):item[1]+=1
                 row['subscriptions']=[dict(id=v.get('id'),name=v.get('name'),host=v.get('host',''),
                         enabled=bool(v.get('enabled')),nodeCount=v.get('nodeCount',0),
                         candidates=counts.get(key,[0,0,0])[0],healthy=counts.get(key,[0,0,0])[1],

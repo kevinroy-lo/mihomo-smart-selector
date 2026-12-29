@@ -105,7 +105,55 @@ func (m *Manager) RefreshSubscription(ctx context.Context, id string) error {
 		return errors.New("缺少订阅 ID")
 	}
 	_, err := m.client.doJSON(ctx, http.MethodPost, "/api/openbox/subscriptions/"+url.PathEscape(id)+"/refresh", map[string]any{})
-	return err
+	if err != nil {
+		return err
+	}
+	return requestFeedSubscriptionRefresh(id)
+}
+
+// requestFeedSubscriptionRefresh bridges a successful Open-Box refresh to
+// the publisher. The Feed process owns its catalog cache, so refreshing only
+// Open-Box is otherwise invisible until the normal hourly refresh window.
+func requestFeedSubscriptionRefresh(id string) error {
+	root := strings.TrimSpace(os.Getenv("STEWARD_FEED_DIR"))
+	if root == "" {
+		return errors.New("Feed 目录未配置，订阅已刷新但未通知 Feed")
+	}
+	dir := filepath.Join(root, "managed")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("创建 Feed 刷新目录失败: %w", err)
+	}
+	path := filepath.Join(dir, "openbox-refresh-request.json")
+	request := map[string]any{"subscription_ids": []string{id}, "at": time.Now().UTC().Format(time.RFC3339)}
+	data, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".openbox-refresh-request-*")
+	if err != nil {
+		return fmt.Errorf("创建 Feed 刷新请求失败: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("发布 Feed 刷新请求失败: %w", err)
+	}
+	return nil
 }
 
 // DeleteSubscription removes one subscription from Open-Box after the caller

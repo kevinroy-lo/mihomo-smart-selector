@@ -175,6 +175,16 @@ class Checks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 worker._openbox_subscription_nodes(client,'http://openbox',{'name':'source','urls':['https://source.example/sub']})
         preview_call.assert_called_once()
+
+    def test_openbox_refresh_request_forces_catalog_reload(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder=Path(d); (folder/'managed').mkdir()
+            (folder/'managed'/'openbox-refresh-request.json').write_text(
+                json.dumps({'subscription_ids':['sub-1']})
+            )
+            self.assertEqual(worker._openbox_refresh_request(folder), {'sub-1'})
+            (folder/'managed'/'openbox-refresh-request.json').unlink()
+            self.assertEqual(worker._openbox_refresh_request(folder), set())
     def test_custom_targets_validate_schedule_and_gate_publication(self):
         target=dict(name='公司健康检查',url='https://example.com/health',expected_status=204,timeout_ms=1200)
         self.assertEqual(worker._validate_custom_target(target),target)

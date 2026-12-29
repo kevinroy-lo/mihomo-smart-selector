@@ -503,7 +503,12 @@ def naming_prefix(state, nodes, key, source_class):
     source = state.get('sources', {}).get(sid, {}) if sid else {}
     owner = source.get('subscription_nodes') or {}
     subscriptions = source.get('subscriptions') or {}
-    sub = subscriptions.get(owner.get(key) or '')
+    raw_owner = owner.get(key)
+    owner_ids = raw_owner if isinstance(raw_owner, list) else [raw_owner]
+    # A deduplicated node may belong to multiple Open-Box subscriptions.
+    # Keep naming deterministic by using the first subscription ID in the
+    # catalog's stable order while retaining all owners for metrics.
+    sub = subscriptions.get(next((item for item in owner_ids if item), ''))
     if isinstance(sub, dict):
         alias = node_alias(sub.get('name'))
         if alias:
