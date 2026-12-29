@@ -27,14 +27,17 @@ const nodes = computed<PoolNode[]>(() => {
 const busy = ref('')
 const message = ref('')
 const error = ref('')
+const refreshAccepted = ref(false)
 
 async function refresh() {
   if (!sub.value) return
   busy.value = 'refresh'
   error.value = ''
+  refreshAccepted.value = false
   try {
     await refreshOpenBoxSubscription(sub.value.id)
-    message.value = '已请求 Open-Box 刷新该订阅'
+    message.value = 'Open-Box 已受理刷新请求；Feed 尚未确认重新读取'
+    refreshAccepted.value = true
     emit('change')
   } catch (e) {
     error.value = e instanceof Error ? e.message : '刷新失败'
@@ -83,7 +86,15 @@ const trend = computed(() => {
 </script>
 
 <template>
-  <a class="back" href="#/subscriptions" @click.prevent="emit('back')"><Icon name="back" :size="13" />订阅</a>
+  <a
+    class="back"
+    href="#/subscriptions"
+    @click.prevent="emit('back')"
+    ><Icon
+      name="back"
+      :size="13"
+    />订阅</a
+  >
 
   <template v-if="sub">
     <header class="head">
@@ -92,50 +103,128 @@ const trend = computed(() => {
         <h1>{{ sub.name }}</h1>
         <p class="sub">
           <span style="font-family: var(--font-mono); font-size: 12px">{{ sub.host }}</span>
-          · 更新于 {{ ago(sub.refresh?.at || 0, now) }}
-          · <span class="st" :class="sub.state"><i></i>{{ STATE_LABEL[sub.state] || sub.state }}</span>
+          · 更新于 {{ ago(sub.refresh?.at || 0, now) }} ·
+          <span
+            class="st"
+            :class="sub.state"
+            ><i></i>{{ STATE_LABEL[sub.state] || sub.state }}</span
+          >
         </p>
       </div>
       <div class="head-actions">
-        <button class="btn" :disabled="busy === 'refresh' || sub.kind !== 'openbox'" @click="refresh">
+        <button
+          class="btn"
+          :disabled="busy === 'refresh' || sub.kind !== 'openbox'"
+          @click="refresh"
+        >
           <Icon name="refresh" />{{ busy === 'refresh' ? '刷新中…' : '刷新' }}
         </button>
-        <button class="btn danger" :disabled="sub.kind !== 'openbox'" @click="openDelete"><Icon name="trash" />删除</button>
+        <button
+          class="btn danger"
+          :disabled="sub.kind !== 'openbox'"
+          @click="openDelete"
+          ><Icon name="trash" />删除</button
+        >
       </div>
     </header>
 
-    <div v-if="message" class="st ok" style="margin-bottom: 12px"><i></i>{{ message }}</div>
-    <div v-if="error" class="err-box" role="alert">{{ error }}</div>
+    <div
+      v-if="message"
+      class="st ok"
+      style="margin-bottom: 12px"
+      ><i></i>{{ message }}</div
+    >
+    <div
+      v-if="error"
+      class="err-box"
+      role="alert"
+      >{{ error }}</div
+    >
 
     <div class="panel">
       <div class="panel-body">
         <div class="kv">
-          <div><div class="k">节点数</div><div class="v">{{ sub.candidates }}</div></div>
-          <div><div class="k">已测</div><div class="v">{{ sub.tested }}</div></div>
-          <div><div class="k">可用</div><div class="v">{{ sub.healthy }}<small>/ {{ sub.tested }}</small></div></div>
-          <div><div class="k">业务可用</div><div class="v">{{ Object.values(sub.business || {}).filter((n) => n > 0).length }}<small>/ 4 类</small></div></div>
+          <div
+            ><div class="k">节点数</div><div class="v">{{ sub.candidates }}</div></div
+          >
+          <div
+            ><div class="k">已测</div><div class="v">{{ sub.tested }}</div></div
+          >
+          <div
+            ><div class="k">可用</div
+            ><div class="v"
+              >{{ sub.healthy }}<small>/ {{ sub.tested }}</small></div
+            ></div
+          >
+          <div
+            ><div class="k">业务可用</div
+            ><div class="v"
+              >{{ Object.values(sub.business || {}).filter((n) => n > 0).length
+              }}<small>/ 4 类</small></div
+            ></div
+          >
         </div>
       </div>
     </div>
 
-    <div class="grid-2" style="margin-top: 18px">
+    <div
+      class="grid-2"
+      style="margin-top: 18px"
+    >
       <div class="panel">
         <div class="panel-head"><h2>30 日稳定趋势</h2><span class="hint">每日可用节点数</span></div>
         <div class="panel-body">
-          <div v-if="trend.length" class="spark" style="height: 64px; gap: 3px; align-items: flex-end">
-            <i v-for="(t, i) in trend" :key="i" :class="{ on: t.h > 2 }" style="width: 6px" :style="{ height: t.h + 'px' }"></i>
+          <div
+            v-if="trend.length"
+            class="spark"
+            style="height: 64px; gap: 3px; align-items: flex-end"
+          >
+            <i
+              v-for="(t, i) in trend"
+              :key="i"
+              :class="{ on: t.h > 2 }"
+              style="width: 6px"
+              :style="{ height: t.h + 'px' }"
+            ></i>
           </div>
-          <div v-else class="empty">还没有历史数据（Feed 启用后每日记录）</div>
+          <div
+            v-else
+            class="empty"
+            >还没有历史数据（Feed 启用后每日记录）</div
+          >
         </div>
 
-        <div class="panel-head" style="border-top: 1px solid var(--line); border-bottom: 0">
+        <div
+          class="panel-head"
+          style="border-top: 1px solid var(--line); border-bottom: 0"
+        >
           <h2>业务高可用</h2><span class="hint">本轮通过验证的节点数</span>
         </div>
-        <div class="panel-body" style="padding-top: 4px">
-          <div v-for="k in BIZ_ORDER" :key="k" style="display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line)">
+        <div
+          class="panel-body"
+          style="padding-top: 4px"
+        >
+          <div
+            v-for="k in BIZ_ORDER"
+            :key="k"
+            style="
+              display: flex;
+              align-items: center;
+              gap: 12px;
+              padding: 8px 0;
+              border-bottom: 1px solid var(--line);
+            "
+          >
             <span style="width: 64px; font-size: 12.5px">{{ BIZ_LABEL[k] }}</span>
-            <span class="ratio" style="flex: 1">
-              <span class="bar accent"><i :style="{ width: pct(sub.business?.[k] || 0, Math.max(1, sub.healthy)) + '%' }"></i></span>
+            <span
+              class="ratio"
+              style="flex: 1"
+            >
+              <span class="bar accent"
+                ><i
+                  :style="{ width: pct(sub.business?.[k] || 0, Math.max(1, sub.healthy)) + '%' }"
+                ></i
+              ></span>
               <span class="val">{{ sub.business?.[k] || 0 }} 个节点</span>
             </span>
           </div>
@@ -144,67 +233,185 @@ const trend = computed(() => {
 
       <div class="panel">
         <div class="panel-head"><h2>订阅信息</h2></div>
-        <div class="panel-body" style="display: flex; flex-direction: column; gap: 10px">
+        <div
+          class="panel-body"
+          style="display: flex; flex-direction: column; gap: 10px"
+        >
           <div>
-            <div class="k" style="font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint)">到期</div>
-            <div>{{ sub.expire_at ? new Date(sub.expire_at * 1000).toLocaleDateString('zh-CN') : '未提供' }}</div>
+            <div
+              class="k"
+              style="
+                font-family: var(--font-mono);
+                font-size: 10px;
+                letter-spacing: 0.14em;
+                text-transform: uppercase;
+                color: var(--faint);
+              "
+              >到期</div
+            >
+            <div>{{
+              sub.expire_at ? new Date(sub.expire_at * 1000).toLocaleDateString('zh-CN') : '未提供'
+            }}</div>
           </div>
           <div>
-            <div class="k" style="font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint)">流量</div>
-            <div>{{ sub.traffic?.total ? Math.round((sub.traffic.used / sub.traffic.total) * 100) + '% 已用' : '未提供' }}</div>
+            <div
+              class="k"
+              style="
+                font-family: var(--font-mono);
+                font-size: 10px;
+                letter-spacing: 0.14em;
+                text-transform: uppercase;
+                color: var(--faint);
+              "
+              >流量</div
+            >
+            <div>{{
+              sub.traffic?.total
+                ? Math.round((sub.traffic.used / sub.traffic.total) * 100) + '% 已用'
+                : '未提供'
+            }}</div>
           </div>
           <div>
-            <div class="k" style="font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint)">7 日稳定</div>
-            <div>{{ Math.round((sub.ratios?.stable || 0) * 100) }}%（{{ sub.ratios?.days || 0 }} 天样本）</div>
+            <div
+              class="k"
+              style="
+                font-family: var(--font-mono);
+                font-size: 10px;
+                letter-spacing: 0.14em;
+                text-transform: uppercase;
+                color: var(--faint);
+              "
+              >7 日稳定</div
+            >
+            <div
+              >{{ Math.round((sub.ratios?.stable || 0) * 100) }}%（{{
+                sub.ratios?.days || 0
+              }}
+              天样本）</div
+            >
           </div>
           <div>
-            <div class="k" style="font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint)">最近刷新</div>
-            <div>{{ ago(sub.refresh?.at || 0, now) }}{{ sub.refresh?.ok === false ? ' · 失败' : '' }}</div>
+            <div
+              class="k"
+              style="
+                font-family: var(--font-mono);
+                font-size: 10px;
+                letter-spacing: 0.14em;
+                text-transform: uppercase;
+                color: var(--faint);
+              "
+              >最近刷新</div
+            >
+            <div
+              >{{ ago(sub.refresh?.at || 0, now)
+              }}{{ sub.refresh?.ok === false ? ' · 失败' : '' }}</div
+            >
           </div>
         </div>
       </div>
     </div>
 
-    <div class="panel" style="margin-top: 18px">
-      <div class="panel-head"><h2>已发布节点</h2><span class="hint">{{ nodes.length }} 个</span></div>
-      <div v-if="nodes.length" class="list">
-        <div v-for="n in nodes" :key="n.id" class="item">
+    <div
+      class="panel"
+      style="margin-top: 18px"
+    >
+      <div class="panel-head"
+        ><h2>已发布节点</h2><span class="hint">{{ nodes.length }} 个</span></div
+      >
+      <div
+        v-if="nodes.length"
+        class="list"
+      >
+        <div
+          v-for="n in nodes"
+          :key="n.id"
+          class="item"
+        >
           <span class="dot"></span>
           <div class="txt">
             <b style="font-family: var(--font-mono); font-size: 12.5px">{{ n.name }}</b>
-            <span>{{ n.delay_ms }} ms · {{ Math.round((n.success_rate || 0) * 100) }}% · {{ bizNames(n) }}</span>
+            <span
+              >{{ n.delay_ms }} ms · {{ Math.round((n.success_rate || 0) * 100) }}% ·
+              {{ bizNames(n) }}</span
+            >
           </div>
         </div>
       </div>
-      <div v-else class="empty">这条订阅当前没有已发布节点</div>
+      <div
+        v-else
+        class="empty"
+        >这条订阅当前没有已发布节点</div
+      >
     </div>
 
-    <div v-if="sub.kind === 'openbox'" class="panel danger" style="margin-top: 18px">
-      <div class="panel-head"><h2>危险操作</h2><span class="hint">直接影响 Open-Box 与已发布节点</span></div>
+    <div
+      v-if="sub.kind === 'openbox'"
+      class="panel danger"
+      style="margin-top: 18px"
+    >
+      <div class="panel-head"
+        ><h2>危险操作</h2><span class="hint">直接影响 Open-Box 与已发布节点</span></div
+      >
       <div class="danger-row">
         <div class="t">
           <b>删除这条订阅</b>
-          <span>从 Open-Box 删除该订阅记录，其节点立即退出候选池；已发布节点会在下一轮发布时移除。</span>
+          <span
+            >从 Open-Box
+            删除该订阅记录，其节点立即退出候选池；已发布节点会在下一轮发布时移除。</span
+          >
         </div>
-        <button class="btn danger" @click="openDelete"><Icon name="trash" />删除订阅</button>
+        <button
+          class="btn danger"
+          @click="openDelete"
+          ><Icon name="trash" />删除订阅</button
+        >
       </div>
     </div>
 
-    <dialog ref="dialog" class="confirm">
-      <div class="d-head"><p class="eyebrow" style="margin: 0 0 4px">Danger · 删除订阅</p><h3>删除「{{ sub.name }}」？</h3></div>
+    <dialog
+      ref="dialog"
+      class="confirm"
+    >
+      <div class="d-head"
+        ><p
+          class="eyebrow"
+          style="margin: 0 0 4px"
+          >Danger · 删除订阅</p
+        ><h3>删除「{{ sub.name }}」？</h3></div
+      >
       <div class="d-body">
         <div class="warn-box">
-          将从 Open-Box 删除这条订阅记录（{{ sub.candidates }} 个节点），并停止 Steward 对它的探测。已发布节点会在下一轮发布时移除，使用这些节点的策略组会重新选人。
+          将从 Open-Box 删除这条订阅记录（{{ sub.candidates }} 个节点），并停止 Steward
+          对它的探测。已发布节点会在下一轮发布时移除，使用这些节点的策略组会重新选人。
         </div>
         <div class="field">
           <label for="confirmName">输入订阅名确认</label>
-          <input id="confirmName" v-model="confirmName" :placeholder="sub.name" autocomplete="off" />
+          <input
+            id="confirmName"
+            v-model="confirmName"
+            :placeholder="sub.name"
+            autocomplete="off"
+          />
         </div>
-        <div v-if="error" class="err-box" role="alert" style="margin-top: 10px">{{ error }}</div>
+        <div
+          v-if="error"
+          class="err-box"
+          role="alert"
+          style="margin-top: 10px"
+          >{{ error }}</div
+        >
       </div>
       <div class="d-foot">
-        <button class="btn" @click="dialog?.close()">取消</button>
-        <button class="btn danger" :disabled="deleting || confirmName.trim() !== sub.name" @click="confirmDelete">
+        <button
+          class="btn"
+          @click="dialog?.close()"
+          >取消</button
+        >
+        <button
+          class="btn danger"
+          :disabled="deleting || confirmName.trim() !== sub.name"
+          @click="confirmDelete"
+        >
           {{ deleting ? '删除中…' : '删除订阅' }}
         </button>
       </div>
@@ -214,7 +421,13 @@ const trend = computed(() => {
   <template v-else>
     <header class="head">
       <div><p class="eyebrow">Subscriptions</p><h1>找不到这条订阅</h1></div>
-      <div class="head-actions"><a class="btn" href="#/subscriptions">返回订阅</a></div>
+      <div class="head-actions"
+        ><a
+          class="btn"
+          href="#/subscriptions"
+          >返回订阅</a
+        ></div
+      >
     </header>
   </template>
 </template>
