@@ -3,7 +3,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from pools import BREAKER_WINDOW, SERVICES, normalize, ident, proxy_ident, publish, publish_with_policies_details, current_base, due, record, rank, _rank_for, valid, health_summary, publish_tier
-import re, http.cookiejar
+import re, http.cookiejar, urllib.error as ue
 from formats import parse_payload, singbox_outbound
 TARGETS={'base':('https://www.gstatic.com/generate_204',204),'youtube':('https://www.youtube.com/generate_204',204),'spotify':('https://open.spotify.com/',200),'chatgpt':('https://chatgpt.com/',200),'gemini':('https://gemini.google.com/',200),'claude':('https://claude.ai/robots.txt',200)}
 CUSTOM_TARGET_LIMIT=8
@@ -530,6 +530,55 @@ def entries(raw,sid,region_hint=''):
     if not out:raise ValueError('empty source')
     return out
 
+def _read_dns_name(packet, offset):
+    labels=[]; jumped=False; resume=offset; seen=set()
+    while True:
+        if offset>=len(packet): raise ValueError('short DNS name')
+        if offset in seen: raise ValueError('DNS name loop')
+        seen.add(offset); length=packet[offset]
+        if length==0:
+            offset+=1
+            if not jumped: resume=offset
+            return '.'.join(labels),resume
+        if length & 0xC0 == 0xC0:
+            if offset+1>=len(packet): raise ValueError('short DNS pointer')
+            target=((length & 0x3F)<<8)|packet[offset+1]
+            name,_=_read_dns_name(packet,target); labels.append(name)
+            if not jumped: resume=offset+2; jumped=True
+            return '.'.join(labels),resume
+        if length>63 or offset+1+length>len(packet): raise ValueError('bad DNS label')
+        labels.append(packet[offset+1:offset+1+length].decode('idna'))
+        offset+=1+length
+
+
+def _public_ipv4_answers(host):
+    """Resolve source hosts outside Open-Box's synthetic DNS namespace."""
+    servers=[item.strip() for item in os.getenv('STEWARD_PROBE_DNS_SERVERS','223.5.5.5,119.29.29.29').split(',') if item.strip()]
+    query_id=secrets.randbelow(65536); labels=host.rstrip('.').split('.')
+    question=b''.join(bytes([len(label)])+label.encode('idna') for label in labels)+b'\0'+(1).to_bytes(2,'big')+(1).to_bytes(2,'big')
+    packet=query_id.to_bytes(2,'big')+b'\x01\x00'+(1).to_bytes(2,'big')+b'\0\0\0\0\0\0'+question
+    for server in servers:
+        try:
+            with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+                sock.settimeout(3);sock.sendto(packet,(server,53)); response,_=sock.recvfrom(4096)
+            if len(response)<12 or int.from_bytes(response[:2],'big')!=query_id:continue
+            flags=int.from_bytes(response[2:4],'big'); count=int.from_bytes(response[6:8],'big')
+            if flags & 0x000F: continue
+            offset=12;_,offset=_read_dns_name(response,offset); offset+=4; addresses=[]
+            for _ in range(count):
+                _,offset=_read_dns_name(response,offset)
+                if offset+10>len(response): raise ValueError('short DNS RR')
+                rtype=int.from_bytes(response[offset:offset+2],'big'); rdlength=int.from_bytes(response[offset+8:offset+10],'big'); offset+=10
+                rdata=response[offset:offset+rdlength]; offset+=rdlength
+                if rtype==1 and len(rdata)==4:
+                    address=ipaddress.ip_address(rdata)
+                    if address.is_global and not address.is_multicast and not address.is_reserved: addresses.append(address)
+            if addresses:return addresses
+        except (OSError,ValueError,UnicodeError):
+            continue
+    return []
+
+
 def fetch(addr):
     if str(addr).startswith('file://'):
         path=url.urlsplit(addr).path
@@ -553,8 +602,12 @@ def fetch(addr):
     if a.scheme!='https' or not a.hostname or a.username or a.fragment:raise ValueError('trusted HTTPS URL required')
     if a.port not in (443,None) or a.username is not None or a.path.startswith('/sub/v1/'):
         raise ValueError('invalid source')
-    # Pin the checked address for the TCP connection; retain TLS host validation.
-    ips=[ipaddress.ip_address(x[4][0]) for x in socket.getaddrinfo(a.hostname,443,socket.AF_INET,socket.SOCK_STREAM)]
+    # Resolve with public DNS so Open-Box Fake-IP cannot trip the SSRF guard.
+    try:
+        literal=ipaddress.ip_address(a.hostname)
+        ips=[literal]
+    except ValueError:
+        ips=_public_ipv4_answers(a.hostname)
     if not ips or any(not i.is_global or i.is_multicast or i.is_reserved for i in ips):
         raise ValueError('public host required')
     conn=http.client.HTTPSConnection(a.hostname,443,timeout=10,context=ssl.create_default_context())
@@ -643,7 +696,7 @@ def _openbox_share_items(client,base,items,source_url,source_content,source_name
                 _openbox_node_share(client,base,source_url,original,canonical,source_content),
                 source_name,
             )
-        except (TypeError,ValueError,KeyError):
+        except (TypeError,ValueError,KeyError,ue.HTTPError,ue.URLError):
             return []
     with ThreadPoolExecutor(max_workers=4) as pool:
         for parsed in pool.map(share,items):
