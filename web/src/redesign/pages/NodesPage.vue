@@ -2,6 +2,11 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { Icon, BIZ_ORDER, BIZ_LABEL, splitName } from '../shared'
 import type { Publication, Pool } from '../api'
+import { motion, AnimatePresence, useReducedMotion } from 'motion-v'
+
+const reduced = useReducedMotion()
+const reveal = computed(() => ({ duration: reduced.value ? 0 : 0.18 }))
+const hidden = computed(() => ({ opacity: 0, y: reduced.value ? 0 : 6 }))
 
 const props = defineProps<{ publication: Publication | null; pool: Pool | null }>()
 
@@ -205,11 +210,16 @@ async function closeComparison() {
       </div>
     </header>
 
-    <Transition name="signal-reveal">
-      <section
+    <AnimatePresence>
+      <motion.section
         v-if="compareOpen && compareRows.length > 1"
+        key="comparison"
         id="node-comparison"
         class="panel node-compare"
+        :initial="hidden"
+        :animate="{ opacity: 1, y: 0 }"
+        :exit="hidden"
+        :transition="reveal"
         aria-labelledby="node-compare-title"
       >
         <div class="node-compare-head">
@@ -263,8 +273,8 @@ async function closeComparison() {
             </tbody>
           </table>
         </div>
-      </section>
-    </Transition>
+      </motion.section>
+    </AnimatePresence>
 
     <section
       class="panel node-panel"
@@ -500,10 +510,15 @@ async function closeComparison() {
       </div>
     </section>
 
-    <Transition name="signal-reveal">
-      <div
+    <AnimatePresence>
+      <motion.div
         v-if="selected.length"
+        key="node-tray"
         class="node-tray"
+        :initial="hidden"
+        :animate="{ opacity: 1, y: 0 }"
+        :exit="hidden"
+        :transition="reveal"
         aria-label="节点对比选择"
       >
         <div
@@ -558,8 +573,8 @@ async function closeComparison() {
             </button>
           </li>
         </ul>
-      </div>
-    </Transition>
+      </motion.div>
+    </AnimatePresence>
   </div>
 </template>
 
@@ -932,17 +947,6 @@ async function closeComparison() {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .signal-reveal-enter-active,
-  .signal-reveal-leave-active {
-    transition:
-      opacity 180ms ease,
-      transform 180ms ease;
-  }
-  .signal-reveal-enter-from,
-  .signal-reveal-leave-to {
-    opacity: 0;
-    transform: translateY(5px);
-  }
   .node-action,
   .node-pick {
     transition: transform 120ms ease;

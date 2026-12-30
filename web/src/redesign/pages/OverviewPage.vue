@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { Icon, STATE_LABEL, BIZ_ORDER, BIZ_LABEL, ago, clock, pct } from '../shared'
 import type { SubscriptionsOverview, Publication, Pool, SubscriptionRow } from '../api'
+import MetricNumber from '../components/MetricNumber.vue'
 
 const props = defineProps<{
   overview: SubscriptionsOverview | null
@@ -327,17 +328,17 @@ const standby = computed(() => props.pool?.standby_total ?? 0)
 
         <dl class="ov-facts">
           <div
-            ><dt>发布节点</dt><dd>{{ publication?.total ?? '—' }}</dd></div
-          >
+            ><dt>发布节点</dt><dd><MetricNumber :value="publication?.total" /></dd
+          ></div>
           <div
-            ><dt>ALL 达标</dt><dd>{{ counts.ALL || 0 }}</dd></div
-          >
+            ><dt>ALL 达标</dt><dd><MetricNumber :value="publication ? counts.ALL || 0 : null" /></dd
+          ></div>
           <div
-            ><dt>冷却</dt><dd>{{ publication?.cooling ?? 0 }}</dd></div
-          >
+            ><dt>冷却</dt><dd><MetricNumber :value="publication?.cooling" /></dd
+          ></div>
           <div
-            ><dt>待命</dt><dd>{{ standby }}</dd></div
-          >
+            ><dt>待命</dt><dd><MetricNumber :value="pool ? standby : null" /></dd
+          ></div>
         </dl>
       </div>
 
@@ -351,7 +352,7 @@ const standby = computed(() => props.pool?.standby_total ?? 0)
         >
           <span class="ov-chan-k">{{ BIZ_LABEL[k] }}</span>
           <span class="ov-chan-bar"><i :style="{ width: chanPct(k) + '%' }"></i></span>
-          <b>{{ counts[k] || 0 }}</b>
+          <b><MetricNumber :value="publication ? counts[k] || 0 : null" /></b>
         </a>
         <span class="ov-chan-note">{{ bizKinds }}/4 业务覆盖 · 稳定档 {{ stablePct }}%</span>
       </div>
@@ -376,14 +377,14 @@ const standby = computed(() => props.pool?.standby_total ?? 0)
           <template v-if="activePoint">
             <span class="ov-readout-date">{{ dayFull(activePoint.d) }}</span>
             <span class="ov-readout-item"
-              ><i class="lg ok"></i>健康 <b>{{ activePoint.healthy }}</b></span
-            >
+              ><i class="lg ok"></i>健康 <b><MetricNumber :value="activePoint.healthy" /></b
+            ></span>
             <span class="ov-readout-item"
-              ><i class="lg info"></i>稳定 <b>{{ activePoint.tier2 }}</b></span
-            >
+              ><i class="lg info"></i>稳定 <b><MetricNumber :value="activePoint.tier2" /></b
+            ></span>
             <span class="ov-readout-item"
-              ><i class="lg faint"></i>候选 <b>{{ activePoint.candidates }}</b></span
-            >
+              ><i class="lg faint"></i>候选 <b><MetricNumber :value="activePoint.candidates" /></b
+            ></span>
             <span
               v-if="activeDelta !== null"
               class="ov-delta"
@@ -693,7 +694,7 @@ const standby = computed(() => props.pool?.standby_total ?? 0)
               href="#/subscriptions/attention"
               :aria-label="g.label + ' ' + g.count + ' 条，查看异常来源'"
             >
-              <span class="n">{{ g.count }}</span>
+              <span class="n"><MetricNumber :value="g.count" /></span>
               <span class="t">
                 <b>{{ g.label }}</b>
                 <span>{{
@@ -740,8 +741,8 @@ const standby = computed(() => props.pool?.standby_total ?? 0)
             <span
               class="n"
               :class="{ warn: pendingNodes > 0 }"
-              >{{ pendingNodes }}</span
-            >
+              ><MetricNumber :value="pool ? pendingNodes : null"
+            /></span>
             <span class="t">
               <b>待测节点</b>
               <span>{{
@@ -758,7 +759,7 @@ const standby = computed(() => props.pool?.standby_total ?? 0)
             class="ov-pend"
             href="#/nodes"
           >
-            <span class="n">{{ standby }}</span>
+            <span class="n"><MetricNumber :value="pool ? standby : null" /></span>
             <span class="t">
               <b>待命节点</b>
               <span>来自 {{ healthySubs }} 条有可用节点的来源 · 可补位</span>

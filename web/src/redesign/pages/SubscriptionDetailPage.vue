@@ -4,6 +4,7 @@ import { APIError } from '../../shared/api/api'
 import { Icon, STATE_LABEL, BIZ_ORDER, BIZ_LABEL, ago, pct } from '../shared'
 import type { SubscriptionsOverview, Publication, Pool, PoolNode } from '../api'
 import { deleteOpenBoxSubscription, refreshOpenBoxSubscription } from '../api'
+import MetricNumber from '../components/MetricNumber.vue'
 
 const props = defineProps<{
   overview: SubscriptionsOverview | null
@@ -40,7 +41,7 @@ async function refresh() {
   try {
     const result = await refreshOpenBoxSubscription(id)
     if (!result.refreshed) throw new Error('上游未确认刷新')
-    message.value = 'Open-Box 已受理刷新请求；Feed 尚未确认重新读取'
+    message.value = 'Open-Box 已受理刷新请求，Feed 重读请求已提交；探测与发布将在后续更新中体现'
     refreshAccepted.value = true
     emit('change')
   } catch (e) {
@@ -61,9 +62,12 @@ async function refresh() {
 const dialog = ref<HTMLDialogElement | null>(null)
 const confirmName = ref('')
 const deleting = ref(false)
+const dialogOpen = ref(false)
 function openDelete() {
+  if (busy.value || deleting.value) return
   confirmName.value = ''
   error.value = ''
+  dialogOpen.value = true
   dialog.value?.showModal()
 }
 async function confirmDelete() {
@@ -128,13 +132,18 @@ const trend = computed(() => {
         <button
           class="btn"
           :disabled="busy === 'refresh' || sub.kind !== 'openbox'"
+          :aria-busy="busy === 'refresh'"
           @click="refresh"
         >
-          <Icon name="refresh" />{{ busy === 'refresh' ? '刷新中…' : '刷新' }}
+          <Icon
+            name="refresh"
+            :class="{ 'busy-icon': busy === 'refresh' }"
+          />{{ busy === 'refresh' ? '刷新中…' : '刷新' }}
         </button>
         <button
           class="btn danger"
-          :disabled="sub.kind !== 'openbox'"
+          :disabled="sub.kind !== 'openbox' || !!busy || deleting"
+          aria-haspopup="dialog"
           @click="openDelete"
           ><Icon name="trash" />删除</button
         >
@@ -144,11 +153,12 @@ const trend = computed(() => {
     <div
       v-if="message"
       class="st ok"
+      role="status"
       style="margin-bottom: 12px"
       ><i></i>{{ message }}</div
     >
     <div
-      v-if="error"
+      v-if="error && !dialogOpen"
       class="err-box"
       role="alert"
       >{{ error }}</div
@@ -158,15 +168,15 @@ const trend = computed(() => {
       <div class="panel-body">
         <div class="kv">
           <div
-            ><div class="k">节点数</div><div class="v">{{ sub.candidates }}</div></div
-          >
+            ><div class="k">节点数</div><div class="v"><MetricNumber :value="sub.candidates" /></div
+          ></div>
           <div
-            ><div class="k">已测</div><div class="v">{{ sub.tested }}</div></div
-          >
+            ><div class="k">已测</div><div class="v"><MetricNumber :value="sub.tested" /></div
+          ></div>
           <div
             ><div class="k">可用</div
             ><div class="v"
-              >{{ sub.healthy }}<small>/ {{ sub.tested }}</small></div
+              ><MetricNumber :value="sub.healthy" /><small>/ {{ sub.tested }}</small></div
             ></div
           >
           <div
@@ -374,6 +384,8 @@ const trend = computed(() => {
         </div>
         <button
           class="btn danger"
+          :disabled="!!busy || deleting"
+          aria-haspopup="dialog"
           @click="openDelete"
           ><Icon name="trash" />删除订阅</button
         >
@@ -382,7 +394,10 @@ const trend = computed(() => {
 
     <dialog
       ref="dialog"
+      aria-labelledby="delete-confirm-title"
+      :aria-busy="deleting"
       @cancel="deleting && $event.preventDefault()"
+      @close="dialogOpen = false"
       class="confirm"
     >
       <div class="d-head"
@@ -390,7 +405,7 @@ const trend = computed(() => {
           class="eyebrow"
           style="margin: 0 0 4px"
           >Danger · 删除订阅</p
-        ><h3>删除「{{ sub.name }}」？</h3></div
+        ><h3 id="delete-confirm-title">删除「{{ sub.name }}」？</h3></div
       >
       <div class="d-body">
         <div class="warn-box">

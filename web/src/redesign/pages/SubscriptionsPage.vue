@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { AnimatePresence, motion, useReducedMotion } from 'motion-v'
 import { APIError } from '../../shared/api/api'
 import { refreshOpenBoxSubscription } from '../api'
 import { Icon, STATE_LABEL, BIZ_ORDER, BIZ_LABEL, ago, pct } from '../shared'
@@ -18,32 +19,40 @@ const emit = defineEmits<{
   removed: [id: string, notice: string]
 }>()
 
-const tab = ref<'all' | 'ok' | 'degraded' | 'bad'>('all')
+type ReceiptStatus = 'waiting' | 'requesting' | 'accepted' | 'failed' | 'gone'
+type Receipt = { id: string; name: string; status: ReceiptStatus; error?: string }
+
+type Tab = 'all' | 'ok' | 'degraded' | 'bad'
+
+const reduced = useReducedMotion()
+const tab = ref<Tab>('all')
 const query = ref('')
 const selected = ref<string[]>([])
-const receipts = ref<
-  { id: string; name: string; status: 'ok' | 'failed' | 'pending' | 'gone'; error?: string }[]
->([])
+const goneIds = ref(new Set<string>())
+const receipts = ref<Receipt[]>([])
 const confirming = ref(false)
 const attentionOnly = computed(() => props.attention)
-watch(attentionOnly, () => {
-  tab.value = 'all'
-  query.value = ''
-})
-let disposed = false
-onBeforeUnmount(() => {
-  disposed = true
-})
-const selectedRows = computed(() =>
-  all.value.filter((s) => selected.value.includes(s.id) && s.kind === 'openbox'),
-)
 const receiptDialog = ref<HTMLDialogElement | null>(null)
+const dialogTrigger = ref<HTMLElement | null>(null)
+let previousOverflow: string | null = null
+let disposed = false
 
-const all = computed(() => props.overview?.subscriptions || [])
+const selectionBarInitial = computed(() => (reduced.value ? { opacity: 1 } : { opacity: 0, y: 8 }))
+const selectionBarAnimate = computed(() => ({ opacity: 1, ...(reduced.value ? {} : { y: 0 }) }))
+const selectionBarExit = computed(() => (reduced.value ? { opacity: 0 } : { opacity: 0, y: 8 }))
+const selectionBarTransition = computed(() =>
+  reduced.value ? { duration: 0 } : { duration: 0.18, ease: 'easeOut' },
+)
+
+const sourceRows = computed(() => props.overview?.subscriptions || [])
+const all = computed(() => sourceRows.value.filter((s) => !goneIds.value.has(s.id)))
 watch(all, (rows) => {
   const ids = new Set(rows.map((s) => s.id))
   selected.value = selected.value.filter((id) => ids.has(id))
 })
+const selectedRows = computed(() =>
+  all.value.filter((s) => selected.value.includes(s.id) && s.kind === 'openbox'),
+)
 const scopedRows = computed(() => {
   let rows = all.value.slice()
   if (attentionOnly.value)
@@ -74,40 +83,93 @@ const list = computed(() => {
   if (tab.value === 'bad') rows = rows.filter((s) => s.state === 'dead' || s.state === 'expired')
   return rows
 })
+const selectedOutsideFilter = computed(() => {
+  const visible = new Set(list.value.map((s) => s.id))
+  return selectedRows.value.filter((s) => !visible.has(s.id)).length
+})
+const isSettled = (status: ReceiptStatus) => status === 'accepted' || status === 'gone'
+const isTerminal = (status: ReceiptStatus) => isSettled(status) || status === 'failed'
+const completedReceipts = computed(() => receipts.value.filter((r) => isTerminal(r.status)).length)
+const hasFailedReceipts = computed(() => receipts.value.some((r) => r.status === 'failed'))
+const allReceiptsTerminal = computed(
+  () => receipts.value.length > 0 && receipts.value.every((r) => isTerminal(r.status)),
+)
 
+watch(attentionOnly, () => {
+  tab.value = 'all'
+  query.value = ''
+})
+
+function markGone(id: string) {
+  if (!goneIds.value.has(id)) goneIds.value = new Set(goneIds.value).add(id)
+  selected.value = selected.value.filter((x) => x !== id)
+}
 function toggle(id: string) {
+  const row = all.value.find((s) => s.id === id)
+  if (!row || row.kind !== 'openbox') return
   selected.value = selected.value.includes(id)
     ? selected.value.filter((x) => x !== id)
     : [...selected.value, id]
 }
-function single(id: string) {
+function lockScroll() {
+  if (previousOverflow !== null) return
+  previousOverflow = document.documentElement.style.overflow
+  document.documentElement.style.overflow = 'hidden'
+}
+function unlockScroll() {
+  if (previousOverflow === null) return
+  document.documentElement.style.overflow = previousOverflow
+  previousOverflow = null
+}
+function openReceiptDialog(event?: Event) {
+  const dialog = receiptDialog.value
+  if (!dialog) return
+  const current = event?.currentTarget
+  dialogTrigger.value =
+    current instanceof HTMLElement
+      ? current
+      : document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+  if (!dialog.open) {
+    dialog.showModal()
+    lockScroll()
+  }
+}
+function single(id: string, event?: Event) {
   const row = all.value.find((s) => s.id === id && s.kind === 'openbox')
   if (!row || confirming.value) return
-  receipts.value = [{ id, name: row.name, status: 'pending' }]
-  receiptDialog.value?.showModal()
+  receipts.value = [{ id: row.id, name: row.name, status: 'waiting' }]
+  openReceiptDialog(event)
 }
-function startBatch() {
+function startBatch(event?: Event) {
   if (!selectedRows.value.length || confirming.value) return
-  receipts.value = selectedRows.value.map((s) => ({ id: s.id, name: s.name, status: 'pending' }))
-  receiptDialog.value?.showModal()
+  receipts.value = selectedRows.value.map((s) => ({ id: s.id, name: s.name, status: 'waiting' }))
+  openReceiptDialog(event)
 }
-async function runBatch() {
+async function runBatch(onlyFailed = false) {
   if (confirming.value) return
+  if (!receipts.value.some((r) => (onlyFailed ? r.status === 'failed' : !isTerminal(r.status))))
+    return
   confirming.value = true
   try {
     for (const row of receipts.value) {
       if (disposed) return
-      if (row.status === 'ok' || row.status === 'gone') continue
+      if (isSettled(row.status)) continue
+      if (onlyFailed && row.status !== 'failed') continue
       if (!all.value.some((s) => s.id === row.id)) {
         row.status = 'gone'
+        row.error = undefined
+        markGone(row.id)
+        emit('removed', row.id, `「${row.name}」在 Open-Box 中已不存在，已移出列表。`)
         continue
       }
-      row.status = 'pending'
+      row.status = 'requesting'
       row.error = undefined
       try {
         const result = await refreshOpenBoxSubscription(row.id)
-        if (!result.refreshed) throw new Error('上游未确认刷新')
-        row.status = 'ok'
+        if (!result.refreshed) throw new Error('上游未确认刷新请求')
+        row.status = 'accepted'
       } catch (e) {
         if (
           e instanceof APIError &&
@@ -115,6 +177,7 @@ async function runBatch() {
           /订阅|subscription/i.test(e.message)
         ) {
           row.status = 'gone'
+          markGone(row.id)
           emit('removed', row.id, `「${row.name}」在 Open-Box 中已不存在，已移出列表。`)
           continue
         }
@@ -128,10 +191,36 @@ async function runBatch() {
   }
 }
 function retryBatch() {
-  void runBatch()
+  void runBatch(true)
+}
+function receiptLabel(row: Receipt) {
+  if (row.status === 'gone') return '已不存在，已从列表移除'
+  if (row.status === 'accepted') return '已受理（等待后续处理）'
+  if (row.status === 'requesting') return '正在请求'
+  if (row.status === 'failed') return '失败：' + row.error
+  return '等待中'
+}
+function resetFilters() {
+  tab.value = 'all'
+  query.value = ''
+}
+function onReceiptCancel(event: Event) {
+  if (confirming.value) event.preventDefault()
+}
+function onReceiptClose() {
+  unlockScroll()
+  const trigger = dialogTrigger.value
+  dialogTrigger.value = null
+  if (trigger?.isConnected) trigger.focus({ preventScroll: true })
 }
 
-const TABS: [string, string][] = [
+onBeforeUnmount(() => {
+  disposed = true
+  if (receiptDialog.value?.open) receiptDialog.value.close()
+  unlockScroll()
+})
+
+const TABS: [Tab, string][] = [
   ['all', '全部'],
   ['ok', '可用'],
   ['degraded', '低可用'],
@@ -164,28 +253,48 @@ const TABS: [string, string][] = [
   <div class="panel">
     <div class="toolbar">
       <div class="left">
-        <div class="tabs">
+        <div
+          class="tabs"
+          role="group"
+          aria-label="筛选订阅状态"
+        >
           <button
+            type="button"
             v-for="[k, label] in TABS"
             :key="k"
             :class="{ active: tab === k }"
-            @click="tab = k as never"
+            :aria-pressed="tab === k"
+            @click="tab = k"
           >
-            {{ label }}<b>{{ counts[k as keyof typeof counts] }}</b>
+            {{ label }}<b>{{ counts[k] }}</b>
           </button>
         </div>
       </div>
-      <label class="search">
+      <div
+        class="search"
+        role="search"
+      >
         <Icon
           name="search"
           :size="14"
         />
         <input
           v-model="query"
+          type="search"
           placeholder="搜索名称或域名"
           aria-label="搜索订阅"
+          @keydown.esc="query = ''"
         />
-      </label>
+        <button
+          v-if="query"
+          class="search-clear"
+          type="button"
+          aria-label="清空搜索"
+          @click="query = ''"
+        >
+          清空
+        </button>
+      </div>
     </div>
 
     <div class="desk-only tbl-wrap">
@@ -201,20 +310,35 @@ const TABS: [string, string][] = [
             v-for="s in list"
             :key="s.id"
             class="click"
+            tabindex="0"
+            :aria-label="'打开订阅 ' + s.name"
             @click="emit('open', s.id)"
+            @keydown.enter.self="emit('open', s.id)"
+            @keydown.space.self.prevent="emit('open', s.id)"
           >
-            <td
-              ><input
-                type="checkbox"
-                :checked="selected.includes(s.id) && s.kind === 'openbox'"
-                :disabled="s.kind !== 'openbox'"
-                :aria-label="'选择刷新 ' + s.name"
+            <td>
+              <label
+                class="pick"
                 @click.stop
-                @change="toggle(s.id)"
-            /></td>
+              >
+                <input
+                  type="checkbox"
+                  :checked="selected.includes(s.id) && s.kind === 'openbox'"
+                  :disabled="s.kind !== 'openbox'"
+                  :aria-label="'选择刷新 ' + s.name"
+                  @click.stop
+                  @change="toggle(s.id)"
+                />
+              </label>
+            </td>
             <td>
               <div class="sub-name">
-                <b>{{ s.name }}</b>
+                <a
+                  class="sub-link"
+                  :href="'#/subscriptions/' + s.id"
+                  @click.stop.prevent="emit('open', s.id)"
+                  >{{ s.name }}</a
+                >
                 <span>{{ s.host }} · {{ s.kind === 'public' ? 'Steward 源' : 'Open-Box' }}</span>
               </div>
             </td>
@@ -270,15 +394,28 @@ const TABS: [string, string][] = [
             <td class="nowrap">
               <button
                 class="icon-btn"
+                type="button"
                 :aria-label="'刷新 ' + s.name"
                 :disabled="s.kind !== 'openbox'"
-                @click.stop="single(s.id)"
-                ><Icon name="refresh"
-              /></button>
+                @click.stop="single(s.id, $event)"
+              >
+                <Icon name="refresh" />
+              </button>
             </td>
           </tr>
           <tr v-if="!list.length">
-            <td colspan="9"><div class="empty">没有符合条件的订阅</div></td>
+            <td colspan="9">
+              <div class="empty">
+                没有符合条件的订阅
+                <button
+                  v-if="tab !== 'all' || query"
+                  class="link"
+                  type="button"
+                  @click="resetFilters"
+                  >清除筛选</button
+                >
+              </div>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -300,67 +437,102 @@ const TABS: [string, string][] = [
       <div
         v-else
         class="empty"
-        >没有符合条件的订阅</div
       >
+        没有符合条件的订阅
+        <button
+          v-if="tab !== 'all' || query"
+          class="link"
+          type="button"
+          @click="resetFilters"
+          >清除筛选</button
+        >
+      </div>
     </div>
   </div>
-  <div
-    v-if="selectedRows.length"
-    class="selection-bar"
-    ><span>已选 {{ selectedRows.length }} 条 Open-Box 订阅</span
-    ><button
-      class="btn"
-      @click="selected = []"
-      >清空</button
-    ><button
-      class="btn primary"
-      :disabled="confirming"
-      @click="startBatch"
-      >确认串行刷新</button
-    ></div
-  >
+  <AnimatePresence>
+    <motion.div
+      v-if="selectedRows.length"
+      key="selection-bar"
+      class="selection-bar"
+      :initial="selectionBarInitial"
+      :animate="selectionBarAnimate"
+      :exit="selectionBarExit"
+      :transition="selectionBarTransition"
+      aria-label="已选订阅操作"
+    >
+      <span>
+        已选 {{ selectedRows.length }} 条 Open-Box 订阅<small v-if="selectedOutsideFilter">
+          · 另有 {{ selectedOutsideFilter }} 条在当前筛选外</small
+        >
+      </span>
+      <button
+        class="btn"
+        type="button"
+        :disabled="confirming"
+        @click="selected = []"
+        >清空</button
+      >
+      <button
+        class="btn primary"
+        type="button"
+        :disabled="confirming"
+        @click="startBatch($event)"
+        >确认串行刷新</button
+      >
+    </motion.div>
+  </AnimatePresence>
   <dialog
     ref="receiptDialog"
-    @cancel="confirming && $event.preventDefault()"
+    :aria-busy="confirming"
+    aria-labelledby="receipt-title"
+    @cancel="onReceiptCancel"
+    @close="onReceiptClose"
     class="confirm"
-    ><div class="d-head"
-      ><h3>确认刷新 {{ receipts.length }} 条订阅？</h3
-      ><p>仅向 Open-Box 请求刷新；不代表 Feed 已重新读取。</p></div
-    ><div class="d-body"
-      ><div
+  >
+    <div class="d-head">
+      <h3 id="receipt-title">确认刷新 {{ receipts.length }} 条订阅？</h3>
+      <p>将请求 Open-Box 刷新并提交 Feed 重读请求；不代表探测或发布已经完成。</p>
+    </div>
+    <div class="d-body">
+      <div
+        class="receipt-progress"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        <b v-if="confirming">处理中 {{ completedReceipts }}/{{ receipts.length }}</b>
+        <b v-else-if="allReceiptsTerminal"
+          >处理完成 {{ completedReceipts }}/{{ receipts.length }}</b
+        >
+        <b v-else>确认后将按顺序执行</b>
+        <span v-if="hasFailedReceipts">，可单独重试失败项</span>
+      </div>
+      <div
         v-for="r in receipts"
         :key="r.id"
+        class="receipt-row"
+        :class="'receipt-' + r.status"
         >{{ r.name }} ·
-        {{
-          r.status === 'gone'
-            ? '已不存在，已移出列表'
-            : r.status === 'ok'
-              ? '已受理'
-              : r.status === 'failed'
-                ? '失败：' + r.error
-                : '等待中'
-        }}</div
-      ></div
-    ><div class="d-foot"
-      ><button
+        {{ receiptLabel(r) }}
+      </div>
+    </div>
+    <div class="d-foot">
+      <button
         class="btn"
+        type="button"
         :disabled="confirming"
         @click="receiptDialog?.close()"
         >关闭</button
-      ><button
+      >
+      <button
         class="btn primary"
-        :disabled="confirming || receipts.every((r) => r.status === 'ok' || r.status === 'gone')"
-        @click="receipts.some((r) => r.status === 'failed') ? retryBatch() : runBatch()"
-        >{{
-          confirming
-            ? '处理中…'
-            : receipts.some((r) => r.status === 'failed')
-              ? '重试失败项'
-              : '确认执行'
-        }}</button
-      ></div
-    ></dialog
-  >
+        type="button"
+        :disabled="confirming || (allReceiptsTerminal && !hasFailedReceipts)"
+        @click="hasFailedReceipts ? retryBatch() : runBatch()"
+        >{{ confirming ? '处理中…' : hasFailedReceipts ? '重试失败项' : '确认执行' }}</button
+      >
+    </div>
+  </dialog>
 
   <div
     class="footnote"
@@ -397,16 +569,47 @@ const TABS: [string, string][] = [
   max-height: 52vh;
   overflow: auto;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .selection-bar {
-    animation: signal-enter 0.18s ease-out;
-  }
-  .d-foot button:disabled.primary {
-    transition: opacity 0.18s;
-  }
-}
 .selection-bar > span {
   margin-right: auto;
+}
+.selection-bar small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.receipt-progress {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding-bottom: 10px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.receipt-progress b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.receipt-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.receipt-row:last-child {
+  border-bottom: 0;
+}
+.receipt-accepted,
+.receipt-gone {
+  color: var(--ok);
+}
+.receipt-failed {
+  color: var(--bad);
+}
+.receipt-requesting {
+  color: var(--accent);
 }
 .notice a {
   color: var(--accent);

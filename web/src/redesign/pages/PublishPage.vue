@@ -13,6 +13,13 @@ const emit = defineEmits<{ change: [] }>()
 
 const message = ref('')
 const busy = ref(false)
+const confirmation = ref<HTMLDialogElement | null>(null)
+const submitError = ref('')
+function confirmRun() {
+  if (busy.value) return
+  submitError.value = ''
+  confirmation.value?.showModal()
+}
 const query = ref('')
 const expanded = ref<Set<string>>(new Set())
 
@@ -183,14 +190,17 @@ const expiry = computed(() => {
 })
 
 async function run() {
+  if (busy.value) return
   busy.value = true
   message.value = ''
+  submitError.value = ''
   try {
     await runPolicy('ALL')
     message.value = '已提交一轮全局测速批次（ALL），结果将在下一轮发布中体现'
+    confirmation.value?.close()
     emit('change')
   } catch (e) {
-    message.value = e instanceof Error ? e.message : '提交失败'
+    submitError.value = e instanceof Error ? e.message : '提交失败'
   } finally {
     busy.value = false
   }
@@ -220,7 +230,8 @@ async function run() {
       <button
         class="btn"
         :disabled="busy"
-        @click="run"
+        aria-haspopup="dialog"
+        @click="confirmRun"
         ><Icon name="bolt" />{{ busy ? '提交中…' : '立即测速一轮' }}</button
       >
     </div>
@@ -228,10 +239,54 @@ async function run() {
 
   <div
     v-if="message"
+    role="status"
     class="footnote"
     style="padding: 0 0 12px; margin: 0; max-width: none"
     >{{ message }}</div
   >
+
+  <dialog
+    ref="confirmation"
+    class="confirm"
+    aria-labelledby="probe-confirm-title"
+    aria-describedby="probe-confirm-description"
+    :aria-busy="busy"
+    @cancel="busy && $event.preventDefault()"
+  >
+    <div class="d-head"><h3 id="probe-confirm-title">确认全局测速？</h3></div>
+    <div class="d-body">
+      <p id="probe-confirm-description"
+        >将提交一轮 ALL 全局测速批次，不是单节点复测。任务由 Feed
+        调度，提交成功不代表测速或发布完成。</p
+      >
+      <div
+        v-if="submitError"
+        role="alert"
+        class="err-box"
+        >{{ submitError }}</div
+      >
+    </div>
+    <div class="d-foot">
+      <button
+        class="btn"
+        :disabled="busy"
+        @click="confirmation?.close()"
+        >取消</button
+      >
+      <button
+        class="btn primary"
+        :disabled="busy"
+        :aria-busy="busy"
+        @click="run"
+      >
+        <Icon
+          v-if="busy"
+          name="refresh"
+          class="busy-icon"
+        />{{ busy ? '提交中…' : '确认提交全局测速' }}
+      </button>
+    </div>
+  </dialog>
 
   <div
     v-if="publication"

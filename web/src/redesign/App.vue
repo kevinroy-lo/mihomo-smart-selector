@@ -20,6 +20,10 @@ import SubscriptionDetailPage from './pages/SubscriptionDetailPage.vue'
 import NodesPage from './pages/NodesPage.vue'
 import PublishPage from './pages/PublishPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
+import MotionView from './components/MotionView.vue'
+import { motion, useReducedMotion } from 'motion-v'
+
+const reduced = useReducedMotion()
 
 const { access, token, applyToken, signOut } = useAccessSession()
 
@@ -187,14 +191,30 @@ watch(access, (v) => {
         /></span>
         <span class="brand-text"><b>Node Steward</b><span>SIGNAL / 01</span></span>
       </a>
-      <nav class="nav">
+      <nav
+        class="nav"
+        aria-label="主导航"
+      >
         <div class="nav-label">工作空间</div>
         <a
           v-for="n in NAVIDS"
           :key="n.id"
           :href="'#/' + (n.id === 'overview' ? '' : n.id)"
           :class="{ active: route.page === n.id }"
+          :aria-current="route.page === n.id ? 'page' : undefined"
         >
+          <motion.span
+            v-if="route.page === n.id"
+            class="nav-indicator"
+            aria-hidden="true"
+            :layout-id="reduced ? undefined : 'desktop-navigation'"
+            :transition="{
+              type: 'spring',
+              stiffness: 480,
+              damping: 38,
+              duration: reduced ? 0 : undefined,
+            }"
+          />
           <Icon :name="n.icon" /><span>{{ n.label }}</span>
         </a>
       </nav>
@@ -231,6 +251,8 @@ watch(access, (v) => {
         >
           <span
             role="status"
+            aria-live="polite"
+            aria-atomic="true"
             :class="{ 'signal-warning': failures.length }"
             :key="checked"
             >{{
@@ -254,6 +276,8 @@ watch(access, (v) => {
             class="icon-btn signal-reload"
             aria-label="刷新面板数据"
             :disabled="loading"
+            :aria-busy="loading"
+            :title="loading ? '正在读取快照，不触发订阅刷新' : '仅刷新面板数据，不拉取订阅'"
             @click="load()"
             ><Icon name="refresh"
           /></button>
@@ -286,8 +310,9 @@ watch(access, (v) => {
           class="signal-skeleton"
           aria-label="首次读取中"
         ></div>
-        <div
+        <MotionView
           v-else
+          :view="route.page + (detail ? '/' + route.arg : '')"
           :data-screen="route.page"
         >
           <div
@@ -353,17 +378,33 @@ watch(access, (v) => {
             @refresh="load()"
             @open="(id) => go('subscriptions/' + id)"
           />
-        </div>
+        </MotionView>
       </div>
     </main>
 
-    <nav class="bottom-nav">
+    <nav
+      class="bottom-nav"
+      aria-label="移动主导航"
+    >
       <a
         v-for="n in NAVIDS"
         :key="n.id"
         :href="'#/' + (n.id === 'overview' ? '' : n.id)"
         :class="{ active: route.page === n.id }"
+        :aria-current="route.page === n.id ? 'page' : undefined"
       >
+        <motion.span
+          v-if="route.page === n.id"
+          class="nav-indicator"
+          aria-hidden="true"
+          :layout-id="reduced ? undefined : 'mobile-navigation'"
+          :transition="{
+            type: 'spring',
+            stiffness: 480,
+            damping: 38,
+            duration: reduced ? 0 : undefined,
+          }"
+        />
         <Icon
           :name="n.icon"
           :size="19"
