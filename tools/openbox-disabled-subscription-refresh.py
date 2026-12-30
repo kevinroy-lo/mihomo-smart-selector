@@ -11,6 +11,7 @@ never enables the source subscriptions.
 from __future__ import annotations
 
 import fcntl
+import email.utils
 import json
 import os
 import pathlib
@@ -53,14 +54,128 @@ ROUTE_GUARD = pathlib.Path(
 DEFAULT_HOURS = max(1, int(os.environ.get("OPENBOX_REFRESH_DEFAULT_HOURS", "6")))
 MAX_REFRESHES = max(1, int(os.environ.get("OPENBOX_REFRESH_MAX_PER_RUN", "4")))
 RETRY_SECONDS = max(60, int(os.environ.get("OPENBOX_REFRESH_RETRY_SECONDS", "600")))
+PERMANENT_HTTP_CODES = frozenset({400, 401, 403, 404, 410})
+PERMANENT_RETRY_BASE_SECONDS = 3600
+TRANSIENT_RETRY_BASE_SECONDS = 300
+TRANSIENT_RETRY_MAX_SECONDS = 3600
+MAX_RETRY_SECONDS = 86400
+MIN_RETRY_AFTER_SECONDS = 60
 TZ = timezone(timedelta(hours=8), name="Asia/Shanghai")
 OUTPUT_SUBSCRIPTION = "NodeSteward高可用"
+
+
+def _safe_int(value: object, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _attempt_number(attempt: object) -> int:
+    return max(1, _safe_int(attempt, 1))
+
+
+def _exponential_delay(base: int, attempt: object, cap: int) -> int:
+    exponent = min(20, _attempt_number(attempt) - 1)
+    return min(cap, base * (2 ** exponent))
+
+
+def _header_value(headers: object, name: str) -> object:
+    if headers is None:
+        return None
+    try:
+        value = headers.get(name)
+        if value is not None:
+            return value
+        value = headers.get(name.lower())
+        if value is not None:
+            return value
+    except (AttributeError, TypeError):
+        pass
+    try:
+        for key, value in headers.items():
+            if str(key).lower() == name.lower():
+                return value
+    except (AttributeError, TypeError):
+        pass
+    return None
+
+
+def _retry_after_seconds(value: object) -> int | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        seconds = int(text)
+    except (TypeError, ValueError):
+        try:
+            parsed = email.utils.parsedate_to_datetime(text)
+            if parsed is None:
+                return None
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            seconds = int(parsed.timestamp() - time.time())
+        except (TypeError, ValueError, OverflowError):
+            return None
+    seconds = max(0, min(MAX_RETRY_SECONDS, seconds))
+    return max(MIN_RETRY_AFTER_SECONDS, seconds)
+
+
+def retry_delay_seconds(exc: Exception, attempt: int) -> int:
+    """Classify a refresh failure and return a bounded retry delay."""
+    if isinstance(exc, urllib.error.HTTPError):
+        code = _safe_int(getattr(exc, "code", 0), 0)
+        if code == 429:
+            seconds = _retry_after_seconds(
+                _header_value(getattr(exc, "headers", None), "Retry-After")
+            )
+            if seconds is not None:
+                return seconds
+            return _exponential_delay(
+                TRANSIENT_RETRY_BASE_SECONDS, attempt, TRANSIENT_RETRY_MAX_SECONDS
+            )
+        if code in PERMANENT_HTTP_CODES:
+            return _exponential_delay(
+                PERMANENT_RETRY_BASE_SECONDS, attempt, MAX_RETRY_SECONDS
+            )
+        if 500 <= code < 600:
+            return _exponential_delay(
+                TRANSIENT_RETRY_BASE_SECONDS, attempt, TRANSIENT_RETRY_MAX_SECONDS
+            )
+    return _exponential_delay(
+        TRANSIENT_RETRY_BASE_SECONDS, attempt, TRANSIENT_RETRY_MAX_SECONDS
+    )
+
+
+def retry_ready(item_state: dict, now_ms: int) -> bool:
+    """Return whether a failed source is allowed to be attempted again."""
+    if not isinstance(item_state, dict):
+        return True
+    if not item_state.get("last_error"):
+        return True
+    now = _safe_int(now_ms, 0)
+    retry_at = _safe_int(item_state.get("retry_at_ms"), 0)
+    if retry_at > 0:
+        return now >= retry_at
+    last_attempt = _safe_int(item_state.get("last_attempt_ms"), 0)
+    if last_attempt <= 0:
+        return True
+    return now - last_attempt >= RETRY_SECONDS * 1000
+
+
+def _error_label(exc: BaseException) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTPError:{_safe_int(getattr(exc, 'code', 0), 0)}"
+    return type(exc).__name__
 
 
 def atomic_json(path: pathlib.Path, value: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
+        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(value, handle, ensure_ascii=False, separators=(",", ":"))
             handle.flush()
@@ -73,12 +188,14 @@ def atomic_json(path: pathlib.Path, value: object) -> None:
             pass
 
 
-def route_guard() -> None:
-    if ROUTE_GUARD.is_file() and os.access(ROUTE_GUARD, os.X_OK):
-        subprocess.run(
-            [str(ROUTE_GUARD)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            check=False,
-        )
+def route_guard() -> bool:
+    if not ROUTE_GUARD.is_file() or not os.access(ROUTE_GUARD, os.X_OK):
+        return False
+    result = subprocess.run(
+        [str(ROUTE_GUARD)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return result.returncode == 0
 
 
 def opener_with_login() -> urllib.request.OpenerDirector:
@@ -163,20 +280,16 @@ def schedule_for(subscription: dict) -> dict | None:
 
 def last_refresh_ms(subscription: dict, state: dict) -> int:
     item = state.get(str(subscription.get("id")), {})
+    if not isinstance(item, dict):
+        item = {}
     timestamps = []
     for key in ("last_success_ms", "last_attempt_ms"):
-        try:
-            value = int(item.get(key, 0) or 0)
-        except (TypeError, ValueError):
-            value = 0
+        value = _safe_int(item.get(key, 0), 0)
         if value > 0:
             timestamps.append(value)
     if timestamps:
         return max(timestamps)
-    try:
-        return int(subscription.get("updatedAt") or 0)
-    except (TypeError, ValueError):
-        return 0
+    return _safe_int(subscription.get("updatedAt"), 0)
 
 
 def is_due(subscription: dict, state: dict, now_ms: int) -> bool:
@@ -198,8 +311,27 @@ def is_due(subscription: dict, state: dict, now_ms: int) -> bool:
     return now_ms - last >= hours * 3600 * 1000
 
 
+def is_candidate(subscription: dict, state: dict, now_ms: int, forced: bool) -> bool:
+    """Apply retry policy uniformly to forced and scheduled paths."""
+    item_state = state.get(str(subscription.get("id")), {})
+    if not isinstance(item_state, dict):
+        item_state = {}
+    if not retry_ready(item_state, now_ms):
+        return False
+    if forced:
+        return True
+    if item_state.get("last_error"):
+        return True
+    if is_due(subscription, state, now_ms):
+        last_attempt = _safe_int(item_state.get("last_attempt_ms"), 0)
+        return now_ms - last_attempt >= RETRY_SECONDS * 1000
+    return False
+
+
 def main() -> int:
-    route_guard()
+    if not route_guard():
+        print("SKIP route-guard-failed", flush=True)
+        return 0
     LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
     with LOCK_FILE.open("a+") as lock:
         try:
@@ -225,6 +357,9 @@ def main() -> int:
                 state = {}
         except (FileNotFoundError, json.JSONDecodeError, OSError):
             state = {}
+        for key, value in list(state.items()):
+            if key != "cursor" and not isinstance(value, dict):
+                state[key] = {}
 
         force_ids: set[str] = set()
         # Make the schedule visible in Open-Box while keeping source loading
@@ -279,7 +414,10 @@ def main() -> int:
                 continue
             desired = schedule_for(subscription)
             sid = str(subscription["id"])
-            if desired and state.get(sid, {}).get("schedule") != desired:
+            item_state = state.get(sid)
+            if not isinstance(item_state, dict):
+                item_state = {}
+            if desired and item_state.get("schedule") != desired:
                 force_ids.add(sid)
 
         candidates = []
@@ -291,37 +429,25 @@ def main() -> int:
             if subscription.get("enabled") is not False or not source_url(subscription):
                 continue
             sid = str(subscription["id"])
-            if sid in force_ids:
-                item_state = state.get(sid, {})
-                last_attempt = int(item_state.get("last_attempt_ms", 0) or 0)
-                if not item_state.get("last_error") or now_ms - last_attempt >= RETRY_SECONDS * 1000:
-                    candidates.append(subscription)
-                continue
-            item_state = state.get(sid, {})
-            last_attempt = int(item_state.get("last_attempt_ms", 0) or 0)
-            if item_state.get("last_error") and now_ms - last_attempt >= RETRY_SECONDS * 1000:
+            if is_candidate(subscription, state, now_ms, sid in force_ids):
                 candidates.append(subscription)
-                continue
-            if is_due(subscription, state, now_ms):
-                item_state = state.get(sid, {})
-                last_attempt = int(item_state.get("last_attempt_ms", 0) or 0)
-                if now_ms - last_attempt >= RETRY_SECONDS * 1000:
-                    candidates.append(subscription)
 
-        cursor = int(state.get("cursor", 0) or 0)
+        cursor = _safe_int(state.get("cursor"), 0)
         candidates.sort(key=lambda item: (last_refresh_ms(item, state), str(item.get("name"))) )
         if candidates:
             offset = cursor % len(candidates)
             candidates = candidates[offset:] + candidates[:offset]
         selected = candidates[:MAX_REFRESHES]
         print(
-            "DUE", len(candidates), "SELECTED", len(selected),
-            "NAMES", [item.get("name") for item in selected], flush=True,
+            "DUE", len(candidates), "SELECTED", len(selected), flush=True,
         )
 
         for subscription in selected:
             sid = str(subscription["id"])
-            entry = state.setdefault(sid, {})
+            entry = state.get(sid)
+            if not isinstance(entry, dict):
+                entry = {}
+                state[sid] = entry
             entry["last_attempt_ms"] = int(time.time() * 1000)
             try:
                 result = refresh(opener, sid)
@@ -337,10 +463,12 @@ def main() -> int:
                     last_success_ms=int(time.time() * 1000),
                     last_node_count=int(after.get("nodeCount", 0) or 0),
                     last_error="",
+                    fail_count=0,
+                    retry_at_ms=0,
                     schedule=schedule_for(after),
                 )
                 print(
-                    "REFRESHED", after.get("name"),
+                    "REFRESHED",
                     "nodes", after.get("nodeCount"),
                     "changed", result.get("changed"),
                     "enabled", after.get("enabled"),
@@ -348,7 +476,15 @@ def main() -> int:
                 )
             except Exception as exc:
                 entry["last_error"] = type(exc).__name__
-                print("FAILED", subscription.get("name"), type(exc).__name__, str(exc), flush=True)
+                attempt = max(1, _safe_int(entry.get("fail_count"), 0) + 1)
+                entry["fail_count"] = attempt
+                delay = retry_delay_seconds(exc, attempt)
+                entry["retry_at_ms"] = int(time.time() * 1000) + delay * 1000
+                print(
+                    "FAILED", _error_label(exc),
+                    "retry_in", delay,
+                    flush=True,
+                )
         state["cursor"] = cursor + len(selected)
         atomic_json(STATE_FILE, state)
         print("DONE", flush=True)
@@ -359,5 +495,5 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except (OSError, ValueError, urllib.error.URLError) as exc:
-        print("ERROR", type(exc).__name__, str(exc), flush=True)
+        print("ERROR", _error_label(exc), flush=True)
         raise SystemExit(1)
