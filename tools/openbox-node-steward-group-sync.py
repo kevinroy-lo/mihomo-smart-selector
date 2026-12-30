@@ -71,8 +71,7 @@ def validate(pub, now):
                 or group.startswith('Steward-')):
             raise ValueError('invalid group')
         seen.add(group)
-        expected = {r['name'] for r in rows if key in r['verified_policies']
-                    or (key == 'AI' and r.get('region') in ('US', 'JP'))}
+        expected = {r['name'] for r in rows if key in r['verified_policies']}
         pool = pools[key]
         if not (isinstance(pool, list) and all(isinstance(n, str) for n in pool)
                 and len(pool) == len(expected) and set(pool) == expected):
