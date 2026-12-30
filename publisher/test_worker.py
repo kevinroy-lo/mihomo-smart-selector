@@ -78,7 +78,8 @@ class Checks(unittest.TestCase):
         self.assertEqual(manifest['policy_groups']['X'],'X-自动')
         self.assertEqual(set(manifest['policy_members']['SPOTIFY']), {'自有-美国-01 · AI+YouTube+Spotify+X'})
         self.assertEqual(set(manifest['policy_members']['YOUTUBE']), {'自有-美国-01 · AI+YouTube+Spotify+X','自有-美国-03 · YouTube'})
-        self.assertEqual(set(manifest['policy_members']['AI']), set(names))
+        self.assertEqual(set(manifest['policy_members']['AI']), {'自有-美国-01 · AI+YouTube+Spotify+X'})
+        self.assertEqual(set(manifest['supplemental']['AI']), {'自有-美国-02', '自有-美国-03 · YouTube'})
 
     def test_published_node_names_are_stable_across_selection_changes(self):
         from pools import stable_output_name

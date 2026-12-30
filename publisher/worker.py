@@ -88,22 +88,29 @@ def write_publication_artifacts(folder, snapshot, selection, state, cfg, nodes, 
         manifest.append(item)
     policy_groups = publication_policy_groups(policies)
     policy_members = {}
+    supplemental = {}
     for policy_id in policy_groups:
         members = []
         for row in manifest:
             verified = set(row.get('verified_policies') or [])
-            include = policy_id in verified
-            if policy_id == 'AI' and row.get('region') in ('US', 'JP'):
-                include = True
-            if include:
+            if policy_id in verified:
                 members.append(row['name'])
         policy_members[policy_id] = members
+        if policy_id == 'AI':
+            # Regional backups are an explicit, separate hint. They are not
+            # verified AI members and must never pass the AI policy gate.
+            supplemental['AI'] = [
+                row['name'] for row in manifest
+                if 'AI' not in set(row.get('verified_policies') or [])
+                and row.get('region') in ('US', 'JP')
+            ]
     artifact=dict(
         revision=ident({'at':snapshot.get('at'), 'openbox':snapshot.get('openbox','')}),
         at=snapshot.get('at',0),expires=snapshot.get('expires',0),
         counts=snapshot.get('counts',{}),total=snapshot.get('total',0),
         cooling=snapshot.get('cooling',0),selection=manifest,
         policy_groups=policy_groups,policy_members=policy_members,
+        supplemental=supplemental,
         sources={sid:{'level':int(src.get('level',0)),'until':int(src.get('until',0)),
                       'errors':int(src.get('errors',0)),'at':int(src.get('at',0))}
                  for sid,src in state.get('sources',{}).items()},
@@ -1089,10 +1096,15 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False,probe_targets
             # This lets a 12-probe round validate all three AI services on all
             # three candidate nodes before spending leftover capacity on media.
             priority={'chatgpt':4,'gemini':3,'claude':2,'youtube':1,'spotify':0}
+            hysteresis=os.getenv('STEWARD_BUSINESS_HYSTERESIS','').strip().lower() in ('1','on','true','yes')
             for q in group.values():
                 # Queues are consumed from the end; give AI jobs the highest
                 # ordering value so the complete AI set is serviced first.
-                q.sort(key=lambda row:(row[0],priority.get(row[2],0),row[1]))
+                # A timeout-retained service is rechecked before ordinary work.
+                if hysteresis:
+                    q.sort(key=lambda row:(1 if (state['nodes'].get(row[1],{}).get('recheck') or {}).get(row[2]) is not None else 0,row[0],priority.get(row[2],0),row[1]))
+                else:
+                    q.sort(key=lambda row:(row[0],priority.get(row[2],0),row[1]))
         else:
             for q in group.values():
                 if group is discover:
@@ -1261,6 +1273,15 @@ def probe_proxy(p,name):
         out['skip-cert-verify']=True
     return out
 
+
+class ProbeResult(int):
+    """Integer delay that may carry an explicit timeout classification."""
+    def __new__(cls, value, outcome=None):
+        result=int.__new__(cls,int(value))
+        result.outcome=outcome
+        return result
+
+
 class Core:
     def __init__(self,folder,proxies):
         self.secret=secrets.token_hex(24);self.base='http://127.0.0.1:19091/'
@@ -1308,7 +1329,14 @@ class Core:
         qs=url.urlencode(dict(url=addr,timeout=timeout,expected=status,priority='background'))
         request_timeout=6 if spec is None else timeout/1000+2
         try:return int(self.get('proxies/'+k+'/delay?'+qs,timeout=request_timeout)['delay'])
-        except u.HTTPError as ex:return 0 if ex.code in (503,504) else None
+        except u.HTTPError as ex:
+            if ex.code==504:return ProbeResult(0,'timeout')
+            return 0 if ex.code in (503,) else None
+        except ue.URLError as ex:
+            if isinstance(getattr(ex,'reason',None),(socket.timeout,TimeoutError)):
+                return ProbeResult(0,'timeout')
+            return None
+        except (socket.timeout,TimeoutError):return ProbeResult(0,'timeout')
         except (OSError,ValueError,KeyError):return None
     def close(self):
         self.p.terminate()
@@ -1366,7 +1394,8 @@ def apply_jobs(nodes,state,now,jobs,engine,workers,custom_specs=None):
                 if k not in nodes: continue
                 s=state['sources'][nodes[k][0]];e=state['nodes'][k]
                 if s.get('until',0)>now or (service!='base' and not current_base(s,e,now)): continue
-                record(s,e,service,ms,now);completed+=1
+                outcome=getattr(ms,'outcome',None)
+                record(s,e,service,ms,now,outcome=outcome);completed+=1
             return completed
         finally: core.close()
 

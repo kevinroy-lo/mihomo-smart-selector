@@ -66,3 +66,44 @@ The feed service reads runtime configuration and credentials from the external
 `/vol1/1000/Docker/node-steward` deployment directory. Do not copy runtime
 `state.json`, subscription keys, passwords, or generated feed files into this
 repository.
+
+## Stable identities and business membership rollout switches
+
+Both switches are explicit opt-ins, read on every publication, and can be rolled
+back by removing the variable or setting it to `0`. Unset/unknown values keep the
+legacy behavior.
+
+- `STEWARD_STABLE_NAMES=1` uses the existing fingerprint registry
+  (`published_names`) as the complete output identity and removes the mutable
+  business suffix (` · AI+...`) from YAML, SR and manifest names. The same name
+  is written to all three artifacts. `STEWARD_NAMING_V2=on` still selects the v2
+  identity format when both switches are enabled. With the switch off, the
+  legacy name (including verified business suffixes) is unchanged.
+- `STEWARD_BUSINESS_HYSTERESIS=1` applies only to business policies (those with
+  `services` or `custom_targets`), never to `ALL` or region policies. A business
+  membership needs two consecutive successful samples in the existing ordered
+  `recent` history. One explicit timeout (`outcome='timeout'`) leaves previous
+  evidence untouched and records `recheck[service]`; the next scheduler tick
+  rechecks that existing service job before ordinary work, without increasing
+  the probe budget or creating a new probe target. An explicit failure, evidence
+  expiry or base invalidation removes membership immediately. The switch does
+  not classify ambiguous probe results: only a probe result carrying the
+  explicit timeout outcome is retained; ordinary `0` remains a failure.
+- The manifest now keeps `policy_members['AI']` verified-only. Unverified US/JP
+  names are listed separately under `supplemental['AI']`; this field is a hint,
+  is disjoint from `policy_members['AI']`, and never makes a node pass the AI
+  policy. Policy group names and structure are unchanged.
+
+`write_publication_artifacts` remains the single manifest writer, so group sync
+and replay consumers see the same `selection[].name`, `policy_members` and
+`supplemental` data as YAML/SR. `record(..., outcome=...)` accepts
+`success|failure|timeout`; existing callers that pass only `ms` are unchanged.
+`ProbeResult` preserves the integer delay contract and only annotates an HTTP
+504 or socket timeout as `timeout`.
+
+Known limits: the current probe controller does not reliably distinguish every
+upstream timeout from a generic failure. HTTP 503/other failures remain explicit
+failures; only 504/socket timeouts are retained. Replay coverage in
+`test_steward_rollout.py` uses synthetic credential-free sequences because no
+sanitized same-batch backup is present in this repository. No probe budget,
+network path, target list or deployment state is changed by these switches.

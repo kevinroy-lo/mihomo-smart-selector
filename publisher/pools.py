@@ -8,6 +8,36 @@ REGION_NAMES={'US':'美国','HK':'香港','JP':'日本','SG':'新加坡','TW':'�
 BUSINESS_NAMES={'AI':'AI','YOUTUBE':'YouTube','SPOTIFY':'Spotify'}
 
 
+def _switch(name):
+    """Explicit opt-in rollback switch; unset/unknown values stay legacy."""
+    return str(os.getenv(name, '')).strip().lower() in ('1', 'on', 'true', 'yes')
+
+
+def _business_policy(policy):
+    return bool(policy.get('services') or policy.get('custom_targets'))
+
+
+def _trailing_successes(evidence, key):
+    """Count ordered successful samples at the tail of the existing history."""
+    values = (evidence.get('recent') or {}).get(key) or []
+    count = 0
+    for value in reversed(values):
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            count += 1
+        else:
+            break
+    return count
+
+
+def _business_min_streak(policy):
+    return 2 if _switch('STEWARD_BUSINESS_HYSTERESIS') and _business_policy(policy) else 1
+
+
+def _business_evidence_ok(evidence, key, now, min_streak=1):
+    return (valid(evidence, key, now)
+            and _trailing_successes(evidence, key) >= max(1, int(min_streak)))
+
+
 def _business_policy_names(policy_specs, verified):
     """Return display names for verified business policies in policy order.
 
@@ -191,9 +221,24 @@ def publishable_base(source,e,now):
     """True when a node is stable enough for an unconditional client feed."""
     return publish_tier(source,e,now)>=2
 
-def record(source,e,service,ms,now):
+def record(source,e,service,ms,now,outcome=None):
     # None means probe infrastructure unavailable. Never charge the source.
     if ms is None:return
+    if outcome not in (None,'success','failure','timeout'):
+        raise ValueError('invalid probe outcome')
+    if outcome is None:
+        outcome='success' if ms>0 else 'failure'
+    if outcome=='success' and ms<=0:
+        outcome='failure'
+    # A timeout is not an explicit failure and carries no latency evidence.
+    # Only the explicit hysteresis switch may retain the previous evidence;
+    # it still asks the scheduler to recheck this service first.
+    if (outcome=='timeout' and service!='base'
+            and _switch('STEWARD_BUSINESS_HYSTERESIS')):
+        e.setdefault('recheck',{})[service]=now
+        return
+    if service!='base' and e.get('recheck',{}).pop(service,None) is not None:
+        if not e['recheck']:e.pop('recheck',None)
     recent=e.setdefault('recent',{})
     samples=recent.setdefault(service,[])
     samples=(samples+[ms])[-12:]
@@ -247,6 +292,9 @@ def valid(e,k,t):
     return r.get('ms',0)>0 and 0<=t-r['at']<(1800 if k=='base' else 3600)
 
 def due(e,k,t):
+    if (k!='base' and _switch('STEWARD_BUSINESS_HYSTERESIS')
+            and (e.get('recheck') or {}).get(k) is not None):
+        return True
     r=e.get(k,{})
     return not r or t-r['at'] >= (600 if not r['fail'] else min(14400,600*2**min(5,r['fail']-1)))
 
@@ -382,8 +430,10 @@ def publish(nodes,state,now,required=('ALL',),limit=6):
         source=state['sources'][sid]
         tier=publish_tier(source,e,now)
         if tier<1:continue
-        labels=['ALL']+([region] if region else [])+[k.upper() for k in SERVICES if valid(e,k,now)]
-        if all(valid(e,k,now) for k in AI):labels.append('AI')
+        service_ok=lambda service: _business_evidence_ok(
+            e, service, now, 2 if _switch('STEWARD_BUSINESS_HYSTERESIS') else 1)
+        labels=['ALL']+([region] if region else [])+[k.upper() for k in SERVICES if service_ok(k)]
+        if all(service_ok(k) for k in AI):labels.append('AI')
         rec=records.setdefault(proxy_ident(p),{'rows':[],'tags':set()})
         rec['rows'].append((rank(e),sid,key,e,frozenset(labels),tier))
         rec['tags'].update(labels)
@@ -417,14 +467,23 @@ def publish(nodes,state,now,required=('ALL',),limit=6):
         for tag in tags:
             expiry=min(expiry,max(label_expiry(r[3],tag) for r in rec['rows'] if tag in r[4]))
         proxy=dict(p)
-        proxy['name']=_output_name(proxy,names,fp)
+        if _switch('STEWARD_STABLE_NAMES'):
+            source=state['sources'].get(best[1], {})
+            source_class=str(source.get('class') or ('自有' if 'openbox' in str(source.get('label','')).lower() else '公益'))
+            if source_class not in ('公益', '自有'):
+                source_class='自有' if source_class.lower() in ('openbox','open-box','custom') else '公益'
+            region_name=REGION_NAMES.get(str(nodes[key][2] or '').upper(), '其他')
+            proxy['name']=stable_output_name(state, fp, source_class, region_name)
+            names.add(proxy['name'])
+        else:
+            proxy['name']=_output_name(proxy,names,fp)
         sr.append(normalize(proxy))
         clash.append('  - '+json.dumps(proxy,ensure_ascii=False))
     body='proxies:\n'+'\n'.join(clash)+'\n'
     return dict(at=now,expires=expiry,counts=counts,total=len(sr),cooling=sum(bool(s.get('level')) for s in state['sources'].values()),openbox=body,sr=base64.b64encode(('\n'.join(sr)+'\n').encode()).decode())
 
 
-def policy_matches(policy, region, evidence, now, source=None, stable=True):
+def policy_matches(policy, region, evidence, now, source=None, stable=True, min_streak=1):
     """Return whether a node has the evidence required by one publish policy."""
     wanted_region = str(policy.get('region') or '').upper()
     if wanted_region and wanted_region != str(region or '').upper():
@@ -441,7 +500,10 @@ def policy_matches(policy, region, evidence, now, source=None, stable=True):
         for target in policy.get('custom_targets') or []
         if isinstance(target,dict) and {'url','expected_status','timeout_ms'} <= set(target)
     )
-    return all(valid(evidence, service, now) for service in (*services,*custom_targets))
+    for key in (*services, *custom_targets):
+        if not _business_evidence_ok(evidence, key, now, min_streak):
+            return False
+    return True
 
 
 def stable_output_name(state, fingerprint, source_class, region_name):
@@ -589,12 +651,15 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         tier = publish_tier(source, e, now)
         if tier < 1:
             continue
-        labels = ['ALL'] + ([region] if region else []) + [k.upper() for k in SERVICES if valid(e, k, now)]
-        if all(valid(e, k, now) for k in AI):
+        service_ok=lambda service: _business_evidence_ok(
+            e, service, now, 2 if _switch('STEWARD_BUSINESS_HYSTERESIS') else 1)
+        labels = ['ALL'] + ([region] if region else []) + [k.upper() for k in SERVICES if service_ok(k)]
+        if all(service_ok(k) for k in AI):
             labels.append('AI')
         rec = records.setdefault(proxy_ident(p), {'rows': [], 'tags': set(), 'policy_tags': set()})
         policy_tags = {item['id'] for item in policy_specs
-                       if policy_matches(item, region, e, now, source, stable=False)}
+                       if policy_matches(item, region, e, now, source, stable=False,
+                                         min_streak=_business_min_streak(item))}
         all_policy_tags = policy_tags
         rec['rows'].append((node_score(e), sid, key, e, frozenset(labels), frozenset(all_policy_tags), tier))
         rec['tags'].update(labels)
@@ -688,7 +753,8 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         selected_source=state['sources'].get(nodes[key][0],{})
         for tag in tags:
             spec=next((item for item in policy_specs if item['id']==tag),None)
-            if spec and policy_matches(spec,nodes[key][2],selected_evidence,now,selected_source):
+            if spec and policy_matches(spec,nodes[key][2],selected_evidence,now,selected_source,
+                                       min_streak=_business_min_streak(spec)):
                 verified.append(tag)
             # Candidate nodes are intentionally omitted from the published
             # high-availability feed; shortages remain visible in policy counts.
@@ -706,7 +772,7 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
         if source_class not in ('公益', '自有'):
             source_class = '自有' if source_class.lower() in ('openbox', 'open-box', 'custom') else '公益'
         region_name = REGION_NAMES.get(str(nodes[key][2] or '').upper(), '其他')
-        business_tags = _business_policy_names(policy_specs, verified)
+        business_tags = [] if _switch('STEWARD_STABLE_NAMES') else _business_policy_names(policy_specs, verified)
         suffix = ' · ' + '+'.join(business_tags) if business_tags else ''
         if NAMING_V2:
             prefix = naming_prefix(state, nodes, key, source_class)
