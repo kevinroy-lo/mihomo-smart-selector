@@ -173,7 +173,8 @@ def put_groups(opener, groups):
     payload = json.dumps({'groups': groups}, ensure_ascii=False).encode()
     request = urllib.request.Request(
         BASE + '/api/openbox/groups', data=payload,
-        headers={'Content-Type': 'application/json'}, method='PUT',
+        headers={'Content-Type': 'application/json', 'Origin': BASE, 'Referer': BASE + '/'},
+        method='PUT',
     )
     with opener.open(request, timeout=120) as response:
         return response.status, response.read().decode('utf-8', 'replace')
@@ -232,7 +233,7 @@ def main():
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
         login = urllib.request.Request(
             BASE + '/api/auth/login', data=json.dumps({'password': password}).encode(),
-            headers={'Content-Type': 'application/json'},
+            headers={'Content-Type': 'application/json', 'Origin': BASE, 'Referer': BASE + '/'},
         )
         opener.open(login, timeout=12).close()
         before = get_json(opener, '/api/openbox/groups')
@@ -257,7 +258,9 @@ def main():
                 validate(publication, time.time())
                 refresh_request = urllib.request.Request(
                     BASE + '/api/openbox/subscriptions/' + str(output['id']) + '/refresh',
-                    data=b'{}', headers={'Content-Type': 'application/json'}, method='POST',
+                    data=b'{}',
+                    headers={'Content-Type': 'application/json', 'Origin': BASE, 'Referer': BASE + '/'},
+                    method='POST',
                 )
                 with opener.open(refresh_request, timeout=180) as response:
                     refresh_result = json.load(response)
