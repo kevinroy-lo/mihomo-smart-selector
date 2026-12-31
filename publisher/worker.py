@@ -2,7 +2,7 @@ import os, time, json, secrets, tempfile, subprocess, fcntl, hashlib, ipaddress,
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from pools import BREAKER_WINDOW, SERVICES, normalize, ident, proxy_ident, publish, publish_with_policies_details, current_base, due, record, rank, _rank_for, valid, health_summary, publish_tier
+from pools import BREAKER_WINDOW, SERVICES, normalize, ident, proxy_ident, publish, publish_with_policies_details, current_base, due, record, rank, _rank_for, valid, health_summary, publish_tier, region_limit
 import re, http.cookiejar, urllib.error as ue
 from formats import parse_payload, singbox_outbound
 TARGETS={'base':('https://www.gstatic.com/generate_204',204),'youtube':('https://www.youtube.com/generate_204',204),'spotify':('https://open.spotify.com/',200),'chatgpt':('https://chatgpt.com/',200),'gemini':('https://gemini.google.com/',200),'claude':('https://claude.ai/robots.txt',200)}
@@ -1512,16 +1512,23 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
                 policies=policies,
             )
             # Keep the previous feed live until the explicitly requested
-            # regional contract is complete. Legacy policy fixtures and
-            # non-regional deployments may require only ALL.
+            # regional contract is complete. The shared region cap is an
+            # upper bound, so it overrides per-policy minimums that would make
+            # a capped pool impossible to publish. Legacy deployments still
+            # retain their original minimums when the cap is unset/0.
             regional_contract={"US","HK","JP","SG","TW"}.issubset(set(required_policies))
+            region_cap=region_limit()
             minimums={str(item.get('id')):15 for item in policies
                       if regional_contract and item.get('id') in ('US','HK','JP','SG','TW') and item.get('enabled',True)}
+            all_minimum=75
+            if region_cap:
+                minimums={label:1 for label in minimums}
+                all_minimum=1
             if regional_contract and (
                 set(minimums) != {'US','HK','JP','SG','TW'} or any(
                     int(str(snap.get('counts',{}).get(label,0))) < limit
                     for label,limit in minimums.items()
-                ) or int(str(snap.get('counts',{}).get('ALL',0))) < 75
+                ) or int(str(snap.get('counts',{}).get('ALL',0))) < all_minimum
             ):
                 return None
         else:

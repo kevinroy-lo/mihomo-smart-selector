@@ -13,6 +13,58 @@ def _switch(name):
     return str(os.getenv(name, '')).strip().lower() in ('1', 'on', 'true', 'yes')
 
 
+def region_limit():
+    """Return the shared per-region publication cap; 0 keeps legacy behavior."""
+    raw = str(os.getenv('STEWARD_REGION_LIMIT', '')).strip()
+    if not raw:
+        return 0
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 0
+    return min(64, value) if value > 0 else 0
+
+
+def _region_label(region):
+    return REGION_NAMES.get(str(region or '').upper(), '其他')
+
+
+def _limited_region_roster(picked, nodes, key_for_fp, coverage_for_fp,
+                           score_for_fp, tier_for_fp):
+    """Bound the deduplicated union before repicking the existing policy pools."""
+    cap = region_limit()
+    if not cap:
+        return None
+    union = {fp for values in picked.values() for fp in values}
+    if not union:
+        return set()
+    by_region = {}
+    for fp in union:
+        key = key_for_fp(fp)
+        by_region.setdefault(_region_label(nodes[key][2]), []).append(fp)
+    kept = set()
+    for candidates in by_region.values():
+        chosen = []
+        covered = set()
+        remaining = set(candidates)
+        while remaining and len(chosen) < cap:
+            def sort_key(fp):
+                coverage = set(coverage_for_fp(fp))
+                return (
+                    -int(tier_for_fp(fp)),
+                    -len(coverage - covered),
+                    -len(coverage),
+                    float(score_for_fp(fp)),
+                    fp,
+                )
+            fp = min(remaining, key=sort_key)
+            chosen.append(fp)
+            covered.update(coverage_for_fp(fp))
+            remaining.remove(fp)
+        kept.update(chosen)
+    return kept
+
+
 def _business_policy(policy):
     return bool(policy.get('services') or policy.get('custom_targets'))
 
@@ -456,6 +508,16 @@ def publish(nodes,state,now,required=('ALL',),limit=6):
         take([row for row in rows if row[3]>=2],limit)
         take([row for row in rows if row[3]<2],min(limit,PUBLISH_MIN_FILL))
         picked[label]=chosen
+    allowed = _limited_region_roster(
+        picked, nodes,
+        lambda fp: min(records[fp]['rows'], key=lambda row: (row[0], row[2]))[2],
+        lambda fp: records[fp]['tags'].intersection({'AI', 'YOUTUBE', 'SPOTIFY'}),
+        lambda fp: min(records[fp]['rows'], key=lambda row: (row[0], row[2]))[0],
+        lambda fp: max(row[5] for row in records[fp]['rows']),
+    )
+    if allowed is not None:
+        picked = {label: [fp for fp in values if fp in allowed]
+                  for label, values in picked.items()}
     counts={k:len(v) for k,v in picked.items()}
     if not counts or any(not counts.get(k) for k in required):raise ValueError('incomplete')
     expiry=now+1200
@@ -699,36 +761,59 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
                 limits.setdefault(label, limit)
                 caps.setdefault(label, limit)
 
-    picked = {}
-    selected_keys = {}
-    for label, source_rows in pools.items():
-        rows = list(source_rows)
-        used = Counter()
-        domains = Counter()
-        chosen = []
-        limit_for = limits.get(label, limit)
-        cap = caps.get(label, 1)
+    def pick_pools(allowed=None):
+        picked = {}
+        selected_keys = {}
+        for label, source_rows in pools.items():
+            rows = [row for row in source_rows if allowed is None or row[1] in allowed]
+            used = Counter()
+            domains = Counter()
+            chosen = []
+            limit_for = limits.get(label, limit)
+            cap = caps.get(label, 1)
 
-        def take(candidates, target):
-            while candidates and len(chosen) < target:
-                index = min(range(len(candidates)), key=lambda i: (
-                    used[candidates[i][2]],
-                    domains[fault_domain(nodes[candidates[i][3]][1])] if ha_enabled else 0,
-                    candidates[i][0], candidates[i][1]))
-                _, fp, sid, key, _tier = candidates.pop(index)
-                if fp in chosen or used[sid] >= cap:
-                    continue
-                chosen.append(fp)
-                used[sid] += 1
-                if ha_enabled:
-                    domains[fault_domain(nodes[key][1])] += 1
-                selected_keys.setdefault(label, {})[fp] = key
+            def take(candidates, target):
+                while candidates and len(chosen) < target:
+                    index = min(range(len(candidates)), key=lambda i: (
+                        used[candidates[i][2]],
+                        domains[fault_domain(nodes[candidates[i][3]][1])] if ha_enabled else 0,
+                        candidates[i][0], candidates[i][1]))
+                    _, fp, sid, key, _tier = candidates.pop(index)
+                    if fp in chosen or used[sid] >= cap:
+                        continue
+                    chosen.append(fp)
+                    used[sid] += 1
+                    if ha_enabled:
+                        domains[fault_domain(nodes[key][1])] += 1
+                    selected_keys.setdefault(label, {})[fp] = key
 
-        take([row for row in rows if row[4] >= 2], limit_for)
-        # Top-up nodes may only fill a policy up to PUBLISH_MIN_FILL; they
-        # never displace a stable node or grow the feed on their own.
-        take([row for row in rows if row[4] < 2], min(limit_for, PUBLISH_MIN_FILL))
-        picked[label] = chosen
+            take([row for row in rows if row[4] >= 2], limit_for)
+            # Top-up nodes still only fill the existing minimum, never the cap.
+            take([row for row in rows if row[4] < 2], min(limit_for, PUBLISH_MIN_FILL))
+            picked[label] = chosen
+        return picked, selected_keys
+
+    picked, selected_keys = pick_pools()
+
+    def selected_key(fp):
+        key = selected_keys.get('ALL', {}).get(fp)
+        if key is not None:
+            return key
+        candidates = [mapping[fp] for mapping in selected_keys.values() if fp in mapping]
+        return min(candidates, key=lambda key: (node_score(state['nodes'][key]), key))
+
+    kept = _limited_region_roster(
+        picked, nodes, selected_key,
+        lambda fp: records[fp]['policy_tags'] if policy_specs else records[fp]['tags'],
+        lambda fp: node_score(state['nodes'][selected_key(fp)]),
+        lambda fp: publish_tier(state['sources'][nodes[selected_key(fp)][0]],
+                                state['nodes'][selected_key(fp)], now),
+    )
+    if kept is not None:
+        # Repick from original qualified candidates inside the capped roster.
+        # This preserves keep/per_source/tier gates and restores ALL membership
+        # for business nodes that missed the original per-policy cutoff.
+        picked, selected_keys = pick_pools(kept)
 
     counts = {key: len(value) for key, value in picked.items()}
     if not counts or any(not counts.get(key) for key in required_labels):

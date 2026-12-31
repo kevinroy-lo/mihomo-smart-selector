@@ -73,6 +73,14 @@ Both switches are explicit opt-ins, read on every publication, and can be rolled
 back by removing the variable or setting it to `0`. Unset/unknown values keep the
 legacy behavior.
 
+- `STEWARD_REGION_LIMIT=8` bounds the deduplicated publication union (ALL + all
+  region/business pools) to at most 8 nodes per displayed region: US/HK/JP/SG/TW
+  each get their own bucket and every unknown/other region shares the `其他`
+  bucket. Selection first keeps stable (tier 2) nodes and then nodes that
+  uniquely cover already-selected policy labels, then repicks each policy with
+  its existing keep/per_source/tier gates inside the capped roster. Unset, 0,
+  negative or invalid values preserve legacy behavior. It is read on every
+  publication; it does not change probe budget or thresholds.
 - `STEWARD_STABLE_NAMES=1` uses the existing fingerprint registry
   (`published_names`) as the complete output identity and removes the mutable
   business suffix (` · AI+...`) from YAML, SR and manifest names. The same name
