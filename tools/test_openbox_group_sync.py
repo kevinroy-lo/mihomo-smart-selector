@@ -59,6 +59,20 @@ class SyncContract(unittest.TestCase):
         self.put.assert_not_called()
         self.assertFalse(g.BACKUP_DIR.exists())
 
+    def test_openbox_short_names_map_to_group_members(self):
+        self.manifest['selection'][0]['openbox_name'] = 'a 【AI】'
+        self.manifest['selection'][1]['openbox_name'] = 'b'
+        self.panel['availableNodes'] = [
+            dict(name='a 【AI】', subscription=g.OUTPUT),
+            dict(name='b', subscription=g.OUTPUT),
+        ]
+        self.assertEqual(g.main(), 0)
+        self.put.assert_called_once()
+        groups = {row['name']: row for row in self.panel['groups']}
+        self.assertEqual(groups['所有-自动']['members'], ['a 【AI】', 'b'])
+        self.assertEqual(groups['香港-自动']['members'], ['a 【AI】'])
+        self.assertEqual(groups['所有-手动']['members'], ['a 【AI】', 'b'])
+
     def test_invalid_inputs_never_refresh_or_write(self):
         for k, v in (('at', self.manifest['at']+60), ('expires', self.manifest['at']),
                      ('expires', self.manifest['at']+1201), ('total', 3), ('revision', 'invalid'),

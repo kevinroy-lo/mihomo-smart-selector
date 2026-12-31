@@ -82,6 +82,7 @@ def write_publication_artifacts(folder, snapshot, selection, state, cfg, nodes, 
         source_meta=state['sources'].get(node[0], {})
         item['source_class']=str(source_meta.get('class') or ('自有' if 'openbox' in str(source_meta.get('label','')).lower() else '公益'))
         item['name']=str(row.get('output_name') or node[1].get('name','节点'))[:160]
+        item['openbox_name']=str(row.get('openbox_name') or item['name'])[:160]
         item['region']=str(node[2] or '')
         item.pop('key',None)
         item.pop('fingerprint',None)

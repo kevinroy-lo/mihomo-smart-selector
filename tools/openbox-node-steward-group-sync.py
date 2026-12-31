@@ -79,6 +79,15 @@ def validate(pub, now):
     return names
 
 
+def display_name_map(pub):
+    return {row['name']: row.get('openbox_name') or row['name'] for row in pub['selection']}
+
+
+def panel_names(pub):
+    mapping = display_name_map(pub)
+    return {mapping[row['name']] for row in pub['selection']}
+
+
 def wait_for_drop(pub, previous, now):
     # A single very small response is not enough to replace a working roster.
     # Confirm on a second tick, never by re-reading the same revision.
@@ -216,6 +225,8 @@ def main():
         publication, published_names = checked_publication()
         if not publication:
             return 1
+        name_map = display_name_map(publication)
+        published_display = panel_names(publication)
         password = PASSWORD_FILE.read_text().strip()
         jar = http.cookiejar.CookieJar()
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
@@ -240,7 +251,7 @@ def main():
         if wait_for_drop(publication, previous, time.time()):
             print('HOLD confirming-drop previous=%d new=%d' % (len(previous), len(published_names)), flush=True)
             return 0
-        if published_names != previous:
+        if published_display != previous:
             backup = snapshot(before)
             try:
                 validate(publication, time.time())
@@ -254,15 +265,17 @@ def main():
                 publication, published_names = checked_publication()
                 if not publication:
                     return 1
+                name_map = display_name_map(publication)
+                published_display = panel_names(publication)
                 print('REFRESH output-subscription nodeCount=%s changed=%s' %
                       (refresh_result.get('nodeCount'), refresh_result.get('changed')), flush=True)
             except (OSError, ValueError, urllib.error.HTTPError) as exc:
                 print('SKIP output-subscription-refresh error=%s' % type(exc).__name__, flush=True)
                 return 1
         all_names = roster(before)
-        if set(all_names) != published_names or len(all_names) != len(published_names):
+        if set(all_names) != published_display or len(all_names) != len(published_display):
             print('SKIP output-subscription-not-refreshed published=%d available=%d' %
-                  (len(published_names), len(all_names)), flush=True)
+                  (len(published_display), len(all_names)), flush=True)
             return 1
         groups = copy.deepcopy(before.get('groups') or [])
         by_name = {group.get('name'): group for group in groups}
@@ -290,7 +303,7 @@ def main():
         # make Open-Box probe the candidate directory instead of the feed.
         for policy_id, group_name in policy_groups.items():
             group = by_name[group_name]
-            members = policy_members[policy_id]
+            members = [name_map.get(name, name) for name in policy_members[policy_id]]
             # URLTest order alone must not force an apply and restart health checks.
             if sorted(group.get('members') or []) != sorted(members):
                 group['members'] = members
@@ -352,7 +365,8 @@ def main():
             item.get('name') for item in after.get('availableNodes', [])
             if any(pattern in str(item.get('name')) for pattern in RAW_PATTERNS)
         ]
-        expected = dict(zip(policy_groups.values(), (policy_members[k] for k in policy_groups)))
+        expected = dict(zip(policy_groups.values(), (
+            [name_map.get(name, name) for name in policy_members[k]] for k in policy_groups)))
         expected['所有-手动'] = all_names
         actual = {r['name']: r.get('members') or [] for r in after.get('groups', [])}
         mismatch = sum(k not in actual or sorted(actual[k]) != sorted(v) for k, v in expected.items())

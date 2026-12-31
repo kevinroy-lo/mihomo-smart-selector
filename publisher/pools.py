@@ -608,6 +608,17 @@ def stable_output_name_v2(state, fingerprint, prefix, region_name, feature=''):
     return name
 
 
+OPENBOX_TAG_ORDER = ('AI', 'YOUTUBE', 'SPOTIFY', 'X')
+OPENBOX_TAG_CODES = {'AI': 'AI', 'YOUTUBE': 'YT', 'SPOTIFY': 'SP', 'X': 'X'}
+
+
+def openbox_display_name(identity_name, verified):
+    if not _switch('STEWARD_OPENBOX_SHORT_TAGS'):
+        return identity_name
+    tags = [OPENBOX_TAG_CODES[key] for key in OPENBOX_TAG_ORDER if key in set(verified or [])]
+    return identity_name + (' ' + ''.join('【%s】' % tag for tag in tags) if tags else '')
+
+
 def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6, policies=None):
     # A policy document is deliberately an optional overlay. Existing source
     # configurations keep their legacy labels until the operator saves the new
@@ -778,20 +789,31 @@ def publish_with_policies_details(nodes, state, now, required=('ALL',), limit=6,
             prefix = naming_prefix(state, nodes, key, source_class)
             feature = node_feature(proxy.get('name'))
             identity_name = stable_output_name_v2(state, fp, prefix, region_name, feature)
-            output['name'] = identity_name + suffix
-            while output['name'] in names:
-                identity_name = f'{prefix}-{region_name}{len(names) + 1:02d}' + (f'-{feature}' if feature else '')
-                output['name'] = identity_name + suffix
         else:
             identity_name = stable_output_name(state, fp, source_class, region_name)
+        if _switch('STEWARD_STABLE_NAMES'):
+            output['name'] = identity_name
+            output['openbox_name'] = openbox_display_name(identity_name, verified)
+        else:
             output['name'] = identity_name + suffix
-            while output['name'] in names:
+            output['openbox_name'] = output['name']
+        while output['name'] in names:
+            if NAMING_V2:
+                identity_name = f'{prefix}-{region_name}{len(names) + 1:02d}' + (f'-{feature}' if feature else '')
+            else:
                 identity_name = f'{source_class}-{region_name}-{len(names) + 1:02d}'
-                output['name'] = identity_name + suffix
+            output['name'] = identity_name if _switch('STEWARD_STABLE_NAMES') else identity_name + suffix
+            output['openbox_name'] = (openbox_display_name(identity_name, verified)
+                                      if _switch('STEWARD_STABLE_NAMES') else output['name'])
         names.add(output['name'])
         selection[-1]['output_name'] = output['name']
-        sr.append(normalize(output))
-        clash.append('  - ' + json.dumps(output, ensure_ascii=False))
+        selection[-1]['openbox_name'] = output['openbox_name']
+        sr_output = {k: v for k, v in output.items() if k != 'openbox_name'}
+        sr.append(normalize(sr_output))
+        openbox_output = dict(output)
+        openbox_output['name'] = output['openbox_name']
+        openbox_output.pop('openbox_name', None)
+        clash.append('  - ' + json.dumps(openbox_output, ensure_ascii=False))
     body = 'proxies:\n' + '\n'.join(clash) + '\n'
     snapshot = dict(
         at=now,

@@ -95,6 +95,25 @@ def write_manifest(snapshot, selection, state, nodes, policy_list):
 
 
 class FixedIdentity(unittest.TestCase):
+    def test_openbox_short_tags_keep_publication_identity(self):
+        nodes, state = setup_nodes(('US',))
+        key = next(iter(nodes))
+        service(state, key, 'youtube', NOW + 10)
+        policy_list = policies()
+        with patch.dict(os.environ, {
+            'STEWARD_STABLE_NAMES': '1', 'STEWARD_OPENBOX_SHORT_TAGS': '1'
+        }, clear=False):
+            snapshot, selection = publish_with_policies_details(
+                nodes, state, NOW + 20, required=['ALL'], policies=policy_list)
+            manifest = write_manifest(snapshot, selection, state, nodes, policy_list)
+            yaml_names, sr_names = feed_names(snapshot)
+        self.assertIn('YOUTUBE', selection[0]['verified_policies'])
+        self.assertEqual(sr_names, [selection[0]['output_name']])
+        self.assertEqual(yaml_names, [selection[0]['openbox_name']])
+        self.assertIn('【YT】', yaml_names[0])
+        self.assertEqual(manifest['selection'][0]['name'], selection[0]['output_name'])
+        self.assertEqual(manifest['selection'][0]['openbox_name'], yaml_names[0])
+
     def test_switch_keeps_identity_when_business_verification_changes(self):
         nodes, state = setup_nodes(('US',))
         key = next(iter(nodes))
