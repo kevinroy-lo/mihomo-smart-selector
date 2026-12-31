@@ -629,9 +629,17 @@ def fetch(addr):
             return r.read(4194305)
     finally:conn.close()
 
+def _openbox_headers(base, **extra):
+    """Use one same-origin header contract for every Open-Box POST."""
+    base = str(base).rstrip('/')
+    headers = {'Content-Type': 'application/json', 'Origin': base, 'Referer': base + '/'}
+    headers.update(extra)
+    return headers
+
+
 def _openbox_preview(client,base,source_url='',source_content=''):
     payload={'content':source_content} if source_content else {'url':source_url}
-    req=u.Request(base+'/api/openbox/subscriptions/preview',data=json.dumps(payload).encode(),headers={'Content-Type':'application/json','Accept':'application/x-ndjson'},method='POST')
+    req=u.Request(base+'/api/openbox/subscriptions/preview',data=json.dumps(payload).encode(),headers=_openbox_headers(base, Accept='application/x-ndjson'),method='POST')
     result=None
     with client.open(req,timeout=60) as response:
         for line in response:
@@ -649,7 +657,7 @@ def _openbox_preview(client,base,source_url='',source_content=''):
 def _openbox_node_share(client,base,source_url,original_tag,canonical_name='',source_content=''):
     payload={'content':source_content,'originalTag':original_tag} if source_content else {'url':source_url,'originalTag':original_tag}
     payload=json.dumps(payload).encode()
-    req=u.Request(base+'/api/openbox/subscriptions/node-share',data=payload,headers={'Content-Type':'application/json'},method='POST')
+    req=u.Request(base+'/api/openbox/subscriptions/node-share',data=payload,headers=_openbox_headers(base),method='POST')
     with client.open(req,timeout=20) as response:
         result=json.load(response)
     link=result.get('link') if isinstance(result,dict) else None
@@ -741,7 +749,7 @@ def openbox_catalog(spec, now):
     base=os.environ.get('OPENBOX_BASE_URL','http://iStoreOS:3036').rstrip('/')
     password=Path(os.environ.get('OPENBOX_PASSWORD_FILE','/run/secrets/openbox_password')).read_text().strip()
     jar=http.cookiejar.CookieJar();client=u.build_opener(u.ProxyHandler({}),u.HTTPCookieProcessor(jar))
-    req=u.Request(base+'/api/auth/login',data=json.dumps({'password':password}).encode(),headers={'Content-Type':'application/json'},method='POST')
+    req=u.Request(base+'/api/auth/login',data=json.dumps({'password':password}).encode(),headers=_openbox_headers(base),method='POST')
     with client.open(req,timeout=12) as r:
         auth=json.load(r)
     if auth.get('authenticated') is not True:raise ValueError('Open-Box authentication failed')
