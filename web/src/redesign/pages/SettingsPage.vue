@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { PolicyDocument, ProbePolicy, SubscriptionsOverview } from '../api'
+import { runPolicy } from '../api'
 import { BIZ_LABEL, Icon, STATE_LABEL, pct } from '../shared'
 
 const props = defineProps<{
@@ -8,10 +9,35 @@ const props = defineProps<{
   overview: SubscriptionsOverview | null
 }>()
 
+const emit = defineEmits<{ change: [] }>()
+const requestedPolicy = ref('')
+const requestNote = ref('')
+const requestError = ref('')
+async function probePolicy(p: ProbePolicy) {
+  if (requestedPolicy.value) return
+  requestedPolicy.value = p.id
+  requestNote.value = ''
+  requestError.value = ''
+  try {
+    await runPolicy(p.id)
+    requestNote.value = `${p.name} 专项批次已排队；优先检测基础健康节点，结果由后续真实探测回填。`
+    emit('change')
+  } catch (e) {
+    requestError.value = e instanceof Error ? e.message : '提交失败'
+  } finally {
+    requestedPolicy.value = ''
+  }
+}
+const coverage = computed(() => props.policies?.probe_status)
 const query = ref('')
 const status = ref<'all' | 'enabled' | 'disabled'>('all')
 
 const policyRows = computed(() => props.policies?.policies || [])
+const businessPolicies = computed(() =>
+  policyRows.value.filter(
+    (p) => p.enabled && ((p.services || []).length || (p.custom_targets || []).length),
+  ),
+)
 const subs = computed(() => props.overview?.subscriptions || [])
 
 function scopeLabel(p: ProbePolicy): string {
@@ -115,14 +141,19 @@ const batchClass = computed(() => {
 const stateRows = computed(() => {
   const totals = new Map<string, number>()
   for (const s of subs.value) totals.set(s.state, (totals.get(s.state) || 0) + 1)
-  return ['ok', 'degraded', 'dead', 'expired', 'paused']
+  return ['ok', 'degraded', 'untested', 'dead', 'expired', 'paused']
     .filter((key) => totals.get(key))
     .map((key) => ({ key, label: STATE_LABEL[key] || key, count: totals.get(key) || 0 }))
 })
 const attentionCount = computed(
   () =>
-    subs.value.filter((s) => s.state === 'dead' || s.state === 'expired' || s.state === 'degraded')
-      .length,
+    subs.value.filter(
+      (s) =>
+        s.state === 'untested' ||
+        s.state === 'dead' ||
+        s.state === 'expired' ||
+        s.state === 'degraded',
+    ).length,
 )
 </script>
 
@@ -134,6 +165,74 @@ const attentionCount = computed(
       <p class="sub">策略配额、订阅状态与面板信息</p>
     </div>
   </header>
+
+  <section
+    class="panel business-probes"
+    aria-labelledby="business-probes-title"
+  >
+    <div class="panel-head"
+      ><h2 id="business-probes-title">业务探测证据</h2
+      ><span class="hint">基础健康节点 · 非发布数量</span></div
+    >
+    <div class="panel-body">
+      <p class="hint">未测不会算作失败。已测通过只表示目标可达，最终发布还受稳定性与配额约束。</p>
+      <div
+        v-for="p in businessPolicies"
+        :key="p.id"
+        class="probe-evidence-row"
+        :data-policy="p.id"
+      >
+        <div class="probe-evidence-title"
+          ><b>{{ p.name }}</b
+          ><span class="hint">{{
+            p.custom_targets
+              .map((t) => `${t.url} · HTTP ${t.expected_status} · ${t.timeout_ms}ms`)
+              .join(' / ') || scopeLabel(p)
+          }}</span></div
+        >
+        <div
+          v-if="coverage?.policies[p.id]"
+          class="probe-evidence-counts"
+          aria-live="polite"
+        >
+          <span class="st muted">未测 {{ coverage.policies[p.id].unmeasured }}</span>
+          <span class="st ok">已测通过 {{ coverage.policies[p.id].passed }}</span>
+          <span class="st dead">已测未通过 {{ coverage.policies[p.id].failed }}</span>
+          <span class="hint"
+            >过期 {{ coverage.policies[p.id].stale }} · 待完成
+            {{ coverage.policies[p.id].pending }} · 基础健康
+            {{ coverage.policies[p.id].base_healthy }}</span
+          >
+        </div>
+        <span
+          v-else
+          class="hint"
+          >探测证据暂缺，不能判定成功或失败</span
+        >
+        <button
+          class="btn"
+          :disabled="!!requestedPolicy || batch?.status === 'running'"
+          :aria-busy="requestedPolicy === p.id"
+          @click="probePolicy(p)"
+          ><Icon
+            name="refresh"
+            :class="{ 'busy-icon': requestedPolicy === p.id }"
+          />{{ requestedPolicy === p.id ? '提交中…' : `专项测速 ${p.name}` }}</button
+        >
+      </div>
+      <p
+        v-if="requestNote"
+        role="status"
+        >{{ requestNote }}</p
+      >
+      <p
+        v-if="requestError"
+        class="err-box"
+        role="alert"
+        >{{ requestError }}</p
+      >
+    </div>
+  </section>
 
   <div class="panel">
     <div class="panel-head"
@@ -399,6 +498,55 @@ const attentionCount = computed(
 </template>
 
 <style scoped>
+.business-probes .panel-body {
+  display: grid;
+  gap: 10px;
+}
+.probe-evidence-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.probe-evidence-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.probe-evidence-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.probe-evidence-counts .st.ok {
+  color: var(--ok);
+}
+.probe-evidence-counts .st.dead {
+  color: var(--bad);
+}
+.probe-evidence-counts .st.muted {
+  color: var(--muted);
+}
+.busy-icon {
+  animation: probe-spin 0.9s linear infinite;
+}
+@keyframes probe-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .busy-icon {
+    animation: none;
+  }
+}
 .flag {
   font-size: 11px;
   color: var(--muted);

@@ -18,13 +18,11 @@ const emit = defineEmits<{ change: []; back: []; removed: [id: string, notice: s
 const sub = computed(() => props.overview?.subscriptions.find((s) => s.id === props.subId) || null)
 const nodes = computed<PoolNode[]>(() => {
   if (!sub.value || !props.pool) return []
-  const name = sub.value.name
-  return props.pool.nodes.filter((n) => {
-    if (n.source.includes('公益') && sub.value?.kind === 'public') return true
-    if (n.source.startsWith(name)) return true
-    if (sub.value?.kind === 'public' && n.source === 'SubsCheckPro 公益节点') return true
-    return false
-  })
+  return [...props.pool.nodes, ...(props.pool.standby || [])].filter((n) =>
+    n.subscription_ids?.length
+      ? n.subscription_ids.includes(props.subId)
+      : sub.value?.kind === 'public' && n.source.includes('公益'),
+  )
 })
 const busy = ref('')
 const message = ref('')
@@ -174,7 +172,7 @@ const trend = computed(() => {
             ><div class="k">已测</div><div class="v"><MetricNumber :value="sub.tested" /></div
           ></div>
           <div
-            ><div class="k">可用</div
+            ><div class="k">基础可用</div
             ><div class="v"
               ><MetricNumber :value="sub.healthy" /><small>/ {{ sub.tested }}</small></div
             ></div
@@ -339,7 +337,8 @@ const trend = computed(() => {
       style="margin-top: 18px"
     >
       <div class="panel-head"
-        ><h2>已发布节点</h2><span class="hint">{{ nodes.length }} 个</span></div
+        ><h2>已发布与备用节点</h2
+        ><span class="hint">{{ nodes.length }} 个 · 按订阅 ID 关联</span></div
       >
       <div
         v-if="nodes.length"
@@ -354,8 +353,8 @@ const trend = computed(() => {
           <div class="txt">
             <b style="font-family: var(--font-mono); font-size: 12.5px">{{ n.name }}</b>
             <span
-              >{{ n.delay_ms }} ms · {{ Math.round((n.success_rate || 0) * 100) }}% ·
-              {{ bizNames(n) }}</span
+              >{{ n.role === 'standby' ? '备用 · ' : '已发布 · ' }}{{ n.delay_ms }} ms ·
+              {{ Math.round((n.success_rate || 0) * 100) }}% · {{ bizNames(n) }}</span
             >
           </div>
         </div>
@@ -363,7 +362,7 @@ const trend = computed(() => {
       <div
         v-else
         class="empty"
-        >这条订阅当前没有已发布节点</div
+        >这条订阅暂未入选发布或备用池。上方“基础可用”是探测结果，不等于通过稳定性、配额和业务发布筛选。</div
       >
     </div>
 

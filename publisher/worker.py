@@ -131,10 +131,11 @@ def write_publication_artifacts(folder, snapshot, selection, state, cfg, nodes, 
 SUB_HISTORY_DAYS=30
 
 
-def _subscription_state(candidates,healthy,expire_at,used,total,enabled,now):
+def _subscription_state(candidates,healthy,expire_at,used,total,enabled,now,tested=None):
     if enabled:return 'paused'
     if expire_at and expire_at<now:return 'expired'
     if total and used>=total:return 'expired'
+    if candidates and tested == 0:return 'untested'
     if not candidates or not healthy:return 'dead'
     if healthy/max(1,candidates)<0.25:return 'degraded'
     return 'ok'
@@ -150,6 +151,9 @@ def write_subscriptions(folder,state,now,selection,cfg,policies):
     business_ids={str(item.get('id')) for item in (policies or [])
                   if item.get('services') or item.get('custom_targets')}
     by_key={row.get('key'):row for row in (selection or []) if row.get('key')}
+    published_fingerprints={str(row.get('fingerprint')) for row in (selection or [])
+                            if row.get('fingerprint')}
+    published_keys=set(by_key)
     rows=[]
     for spec in cfg.get('sources',[]):
         if spec.get('enabled',True) is not True:continue
@@ -199,7 +203,7 @@ def write_subscriptions(folder,state,now,selection,cfg,policies):
                          updated_at=int(info.get('updatedAt') or 0),
                          refresh=dict(at=int(source.get('at',0)),ok=not bool(source.get('errors')),
                                       error=str(info.get('error') or '')),
-                         state=_subscription_state(len(keys),healthy,expire,used,total,enabled,now))
+                         state=_subscription_state(len(keys),healthy,expire,used,total,enabled,now,tested))
                 rows.append(row)
         else:
             keys=list(cache)
@@ -211,7 +215,7 @@ def write_subscriptions(folder,state,now,selection,cfg,policies):
                              expire_at=0,traffic=dict(used=0,total=0),updated_at=int(source.get('at',0)),
                              refresh=dict(at=int(source.get('at',0)),ok=not bool(source.get('errors')),
                                           error=''),
-                             state=_subscription_state(len(keys),healthy,0,0,0,False,now)))
+                             state=_subscription_state(len(keys),healthy,0,0,0,False,now,tested)))
     history_path=folder/'subscription-history.json'
     try:
         history=json.loads(history_path.read_text(encoding='utf-8'))
@@ -442,11 +446,14 @@ def policy_due_jobs(nodes,state,now,policy,budget=None):
         # repeatedly spent the batch on the same already-verified entries.
         if not base_ok:
             last_at=int((evidence.get('base',{}) or {}).get('at',0) or 0)
-            candidates.append((0,last_at,key,'base'))
+            # An explicit business batch must spend its first probes on the
+            # target itself for base-healthy nodes; only fall back to base
+            # checks when no base-healthy candidate is available.
+            candidates.append((1 if targets else 0,last_at,key,'base'))
             continue
         if targets:
             for target in targets:
-                candidates.append((1,evidence.get(target,{}).get('at',0),key,target))
+                candidates.append((0,evidence.get(target,{}).get('at',0),key,target))
         else:
             candidates.append((1,evidence.get('base',{}).get('at',0),key,'base'))
     candidates.sort(key=lambda row:(row[0],row[1],row[2],row[3]))
@@ -459,6 +466,46 @@ def policy_due_jobs(nodes,state,now,policy,budget=None):
     cap=policy['batch_size'] if budget is None else min(policy['batch_size'],max(0,budget))
     return unique[:cap], len({row[2] for row in candidates})
 
+
+def policy_probe_status(nodes,state,now,policies,jobs=()):
+    """Sanitized per-policy evidence counts. Never turns a missing probe into a failure."""
+    pending=set()
+    for job in jobs or []:
+        if isinstance(job,(list,tuple)) and len(job)>=2:
+            pending.add((str(job[0]),str(job[1])))
+    eligible=[]
+    for key,(sid,proxy,region) in nodes.items():
+        source=state.get('sources',{}).get(sid,{})
+        evidence=state.get('nodes',{}).get(key,{})
+        if source.get('level'):continue
+        if current_base(source,evidence,now):eligible.append((key,evidence))
+    out={}
+    for policy in policies or []:
+        if not policy.get('enabled',True):continue
+        pid=str(policy.get('id') or '').upper()
+        keys=_policy_target_keys(policy)
+        if not keys:continue
+        counts=dict(candidates=len(eligible),base_healthy=len(eligible),unmeasured=0,passed=0,failed=0,stale=0,pending=0)
+        for key,evidence in eligible:
+            states=[]
+            for target in keys:
+                row=evidence.get(target) or {}
+                attempts=int((evidence.get('metrics',{}).get(target) or {}).get('attempts',0) or 0)
+                if (key,target) in pending:states.append('pending')
+                elif not row and not attempts:states.append('unmeasured')
+                elif row and 0<=now-int(row.get('at',0))<(1800 if target=='base' else 3600):
+                    states.append('passed' if row.get('ms',0)>0 else 'failed')
+                else:states.append('stale')
+            for name in ('passed','pending','failed','stale','unmeasured'):
+                if name in states:
+                    counts[name]+=1;break
+        out[pid]=counts
+    return dict(at=now,policies=out)
+
+def _row_sub_ids(source,key):
+    raw=(source.get('subscription_nodes') or {}).get(key)
+    ids=raw if isinstance(raw,list) else ([raw] if raw else [])
+    return [str(item) for item in ids if item][:16]
 
 def pool_view(nodes,state,now,selection,cfg):
     source_names={ident(spec.get('url','')):spec.get('name','未命名来源') for spec in cfg.get('sources',[])}
@@ -479,7 +526,7 @@ def pool_view(nodes,state,now,selection,cfg):
         if eligible_for_row:
             base_health=health_summary(evidence,'base')
             rows.append(dict(id=key[:16],name=str(selected.get('output_name') or proxy.get('name','节点'))[:160],
-                             source=source_names.get(sid,sid[:12]),source_class=source_class,region=region or '未识别',
+                             source=source_names.get(sid,sid[:12]),source_class=source_class,region=region or '未识别',subscription_ids=_row_sub_ids(source,key),
                              protocol=str(proxy.get('type','')),
                              score=round(float(rank(evidence)),1) if _rank_for(evidence)<10**9 else None,
                              delay_ms=base_health['last_ms'],success_rate=base_health['success_rate'],
@@ -515,6 +562,7 @@ def pool_view(nodes,state,now,selection,cfg):
         standby.append(dict(
             id=item['key'][:16],name=str(item['proxy'].get('name','节点'))[:160],
             source=source_names.get(item['sid'],item['sid'][:12]),source_class=item['source_class'],
+            subscription_ids=_row_sub_ids(state['sources'].get(item['sid'],{}),item['key']),
             region=item['region'] or '未识别',protocol=str(item['proxy'].get('type','')),
             score=round(float(item['score']),1),delay_ms=health['last_ms'],
             success_rate=health['success_rate'],last_probe=health['last_at'],
@@ -1059,13 +1107,39 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False,probe_targets
     source_discovery_scheduled=Counter()
     discovery_limited={}
     for sid,source in state.get('sources',{}).items():
-        # Open-Box sources do not carry the public-source refresh counter; use
-        # their explicit class/label as the deployed marker instead.
+        # Open-Box aggregates many subscriptions behind one source. Capping
+        # discovery after the source has enough healthy nodes leaves whole
+        # subscriptions permanently untested, so it must stay discoverable.
+        is_openbox=('open-box' in str(source.get('label') or '').lower()
+                    or bool(source.get('subscriptions')))
         discovery_limited[sid]=bool(
-            source.get('refresh')
-            or str(source.get('class') or '') == '自有'
-            or 'Open-Box' in str(source.get('label') or '')
+            (source.get('refresh')
+             or str(source.get('class') or '') == '自有'
+             or 'Open-Box' in str(source.get('label') or ''))
+            and not is_openbox
         )
+    # For aggregated Open-Box sources, prefer untested nodes belonging to a
+    # subscription that currently has no healthy node at all. This keeps a
+    # large source from starving a small subscription behind unrelated nodes.
+    subscription_priority={}
+    for sid,source in state.get('sources',{}).items():
+        owners=source.get('subscription_nodes') or {}
+        subs=source.get('subscriptions') or {}
+        if not owners or not subs:continue
+        healthy_counts=Counter()
+        for key,row in (source.get('cache') or {}).items():
+            if not current_base(source,state.get('nodes',{}).get(key,{}),now):continue
+            own=owners.get(key) or []
+            if isinstance(own,str):own=[own]
+            for sub in own:healthy_counts[sub]+=1
+        # A subscription with no/few healthy nodes is the one the panel will
+        # call dead or degraded; keep feeding it untested candidates before
+        # unrelated subscriptions that already have a healthy roster.
+        low={sub for sub in subs if healthy_counts[sub] < 5}
+        if low:
+            for key,own in owners.items():
+                own=own if isinstance(own,list) else [own]
+                subscription_priority[key]=0 if any(sub in low for sub in own) else 1
     for k,(sid,p,region) in nodes.items():
         s=state['sources'][sid];e=state['nodes'][k]
         if s.get('until',0)>now:continue
@@ -1114,6 +1188,20 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False,probe_targets
                     q.sort(key=lambda row:(1 if (state['nodes'].get(row[1],{}).get('recheck') or {}).get(row[2]) is not None else 0,row[0],priority.get(row[2],0),row[1]))
                 else:
                     q.sort(key=lambda row:(row[0],priority.get(row[2],0),row[1]))
+                custom=[row for row in q if str(row[2]).startswith('custom:')]
+                if custom:
+                    # pop() consumes the end of the queue. Alternate custom
+                    # business targets with built-in services so a scarce
+                    # service budget is shared: custom probes cannot starve
+                    # AI/YouTube/Spotify evidence, and vice versa.
+                    builtin=[row for row in q if not str(row[2]).startswith('custom:')]
+                    custom_pop=sorted(custom,key=lambda row:(-row[0],row[1]))[::-1]
+                    builtin_pop=list(reversed(builtin))
+                    mixed=[]
+                    for index in range(max(len(custom_pop),len(builtin_pop))):
+                        if index<len(custom_pop):mixed.append(custom_pop[index])
+                        if index<len(builtin_pop):mixed.append(builtin_pop[index])
+                    q[:]=mixed[::-1]
         else:
             for q in group.values():
                 if group is discover:
@@ -1169,6 +1257,7 @@ def schedule(nodes,state,now,budget=12,limit=30,hard_regions=False,probe_targets
                 index=min(range(len(q)),key=recovery_key)
             else:
                 index=min(range(len(q)),key=lambda i:(
+                    subscription_priority.get(q[i][1],1) if group is discover else 0,
                     (regional_successes.get(str(nodes[q[i][1]][2] or '').upper(),0)
                      +regional_scheduled.get(str(nodes[q[i][1]][2] or '').upper(),0))
                     if str(nodes[q[i][1]][2] or '').upper() in regional_ready else 1_000_000,
@@ -1471,6 +1560,12 @@ def tick(folder,cfg,now,get=fetch,engine=Core,budget=12,workers=1):
                   probe_targets=custom_specs,target_regions=target_regions)
     if jobs: apply_jobs(nodes,state,now,jobs,engine,workers,custom_specs)
     atomic(file,state)
+    # Evidence status is independent of publication gating: an empty business
+    # group must still explain whether nodes were probed, pending, or never tried.
+    try:
+        atomic(folder/'policy-probe-status.json',policy_probe_status(nodes,state,now,policies,jobs))
+    except Exception:
+        pass
     if 'exploration' in state.get('scheduler', {}):
         # Log only aggregate scheduling counters, never identities or targets.
         print('scheduler:', json.dumps(state['scheduler'], sort_keys=True), flush=True)

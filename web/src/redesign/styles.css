@@ -480,6 +480,9 @@ table.tbl {
 .st.expired i {
   background: var(--bad);
 }
+.st.untested i {
+  background: var(--accent);
+}
 .st.ok {
   color: var(--ok);
 }
@@ -489,6 +492,9 @@ table.tbl {
 .st.dead,
 .st.expired {
   color: var(--bad);
+}
+.st.untested {
+  color: var(--accent);
 }
 .st.muted {
   color: var(--muted);

@@ -63,6 +63,8 @@ func (t *openBoxTransport) login(ctx context.Context) error {
 		return errors.New("build Open-Box login request failed")
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", t.origin.Scheme+"://"+t.origin.Host)
+	req.Header.Set("Referer", t.origin.Scheme+"://"+t.origin.Host+"/")
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
 		return errors.New("Open-Box authentication connection failed")

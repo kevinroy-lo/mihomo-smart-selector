@@ -73,6 +73,9 @@ func (c *openBoxClient) login(ctx context.Context) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// Open-Box rejects cross-origin writes without same-origin headers.
+	req.Header.Set("Origin", c.base.Scheme+"://"+c.base.Host)
+	req.Header.Set("Referer", c.base.Scheme+"://"+c.base.Host+"/")
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return fmt.Errorf("面板连接失败: %w", err)

@@ -40,6 +40,9 @@ func TestPanelTransportCookieAndScopedWrites(t *testing.T) {
 			if r.Header.Get("Content-Type") != "application/json" {
 				t.Error("login must be JSON")
 			}
+			if want := "http://" + r.Host; r.Header.Get("Origin") != want || r.Header.Get("Referer") != want+"/" {
+				t.Error("login must carry same-origin headers")
+			}
 			http.SetCookie(w, &http.Cookie{Name: "ob", Value: "1", Path: "/"})
 			_, _ = io.WriteString(w, `{"authenticated":true}`)
 		case "/api/controller/proxies":

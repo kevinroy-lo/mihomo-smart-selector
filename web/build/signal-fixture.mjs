@@ -11,7 +11,7 @@ export function createSignalFixture() {
   const subscriptions = [
     ['source-a', '测试来源 A', 'ok', 12, 9],
     ['source-b', '测试来源 B', 'degraded', 12, 2],
-    ['source-c', '待测来源', 'dead', 0, 0],
+    ['source-c', '待测来源', 'untested', 0, 0],
     ['source-d', '过期来源', 'expired', 8, 0],
     ['source-e', '使用中来源', 'paused', 10, 6],
     ['public', '公益测试源', 'ok', 14, 10],

@@ -17,7 +17,7 @@ export interface SubscriptionRow {
   traffic: { used: number; total: number }
   updated_at: number
   refresh: { at: number; ok: boolean; error: string }
-  state: 'ok' | 'degraded' | 'dead' | 'expired' | 'paused'
+  state: 'ok' | 'degraded' | 'dead' | 'expired' | 'paused' | 'untested'
   ratios: { days: number; availability: number; stable: number; business: number }
   history: { d: string; candidates: number; healthy: number; tier2: number; business: number }[]
 }
@@ -37,7 +37,13 @@ export interface PublicationSelection {
   score: number | null
   policies: string[]
   verified_policies: string[]
-  base: { attempts: number; successes: number; last_ms: number; success_rate: number; last_at: number }
+  base: {
+    attempts: number
+    successes: number
+    last_ms: number
+    success_rate: number
+    last_at: number
+  }
 }
 
 export interface Publication {
@@ -57,6 +63,7 @@ export interface PoolNode {
   name: string
   source: string
   source_class: string
+  subscription_ids?: string[]
   region: string
   protocol: string
   score: number | null
@@ -92,7 +99,18 @@ export interface ProbePolicy {
   enabled: boolean
 }
 
+export interface PolicyProbeCounts {
+  candidates: number
+  base_healthy: number
+  unmeasured: number
+  passed: number
+  failed: number
+  stale: number
+  pending: number
+}
+
 export interface PolicyDocument {
+  probe_status?: { at: number; policies: Record<string, PolicyProbeCounts> } | null
   revision?: string
   policies: ProbePolicy[]
   batch?: { status: string; total: number; completed: number; error?: string }

@@ -367,12 +367,14 @@ watch(access, (v) => {
             v-else-if="route.page === 'settings'"
             :policies="policies"
             :overview="overview"
+            @change="load(true)"
           />
           <OverviewPage
             v-else-if="route.page !== 'subscriptions'"
             :overview="overview"
             :publication="publication"
             :pool="pool"
+            :policies="policies"
             :now="now"
             :loading="loading"
             @refresh="load()"

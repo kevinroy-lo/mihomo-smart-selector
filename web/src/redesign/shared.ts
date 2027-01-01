@@ -41,7 +41,10 @@ const ICONS: Record<string, unknown> = {
 
 export const Icon = defineComponent({
   name: 'Icon',
-  props: { name: { type: String as PropType<string>, required: true }, size: { type: Number, default: 16 } },
+  props: {
+    name: { type: String as PropType<string>, required: true },
+    size: { type: Number, default: 16 },
+  },
   setup(props) {
     return () => {
       const component = ICONS[props.name]
@@ -54,12 +57,18 @@ export const STATE_LABEL: Record<string, string> = {
   ok: '可用',
   degraded: '低可用',
   dead: '无可用节点',
+  untested: '未测',
   expired: '已过期',
   paused: 'Open-Box 使用中',
 }
 
 export const BIZ_ORDER = ['AI', 'YOUTUBE', 'SPOTIFY', 'X']
-export const BIZ_LABEL: Record<string, string> = { AI: 'AI', YOUTUBE: 'YouTube', SPOTIFY: 'Spotify', X: 'X' }
+export const BIZ_LABEL: Record<string, string> = {
+  AI: 'AI',
+  YOUTUBE: 'YouTube',
+  SPOTIFY: 'Spotify',
+  X: 'X',
+}
 
 export function ago(ts: number, now: number): string {
   if (!ts) return '—'
@@ -81,7 +90,12 @@ export function pct(a: number, b: number): number {
   return b > 0 ? Math.round((a / b) * 100) : 0
 }
 
-export function splitName(name: string): { src: string; region: string; feat: string; biz: string } {
+export function splitName(name: string): {
+  src: string
+  region: string
+  feat: string
+  biz: string
+} {
   const [body, biz] = name.split(' · ')
   const parts = body.split('-')
   let feat = ''

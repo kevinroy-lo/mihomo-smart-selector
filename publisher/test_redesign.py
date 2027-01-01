@@ -66,6 +66,21 @@ class SubscriptionMetrics(unittest.TestCase):
             hist = json.loads((folder / 'subscription-history.json').read_text())
             self.assertEqual(len(hist), 1)
 
+    def test_untested_subscription_is_distinct_from_dead(self):
+        sid, state = self.make_state()
+        state['sources'][sid]['subscriptions']['subB']['enabled'] = False
+        state['sources'][sid]['subscriptions']['subB']['trafficTotal'] = 100
+        state['sources'][sid]['subscriptions']['subB']['trafficUsed'] = 0
+        state['sources'][sid]['subscriptions']['subB']['expireAt'] = NOW + 86400
+        state['nodes'].pop('k2', None)
+        cfg = {'sources': [{'url': 'https://fixture.invalid/ob', 'id': 'ob', 'kind': 'openbox',
+                            'name': 'Open-Box 自有订阅', 'enabled': True}]}
+        with tempfile.TemporaryDirectory() as d:
+            write_subscriptions(Path(d), state, NOW, [], cfg, [])
+            rows = {r['name']: r for r in json.loads((Path(d) / 'subscriptions.json').read_text())['subscriptions']}
+            self.assertEqual(rows['虾120']['tested'], 0)
+            self.assertEqual(rows['虾120']['state'], 'untested')
+
     def test_dead_and_expired_states(self):
         sid, state = self.make_state()
         state['sources'][sid]['subscriptions']['subA']['expireAt'] = NOW - 1

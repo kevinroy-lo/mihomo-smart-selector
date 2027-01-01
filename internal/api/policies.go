@@ -45,6 +45,7 @@ type policyDocument struct {
 }
 
 var policyIDPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_-]{0,15}$`)
+var subscriptionIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 var policyServices = map[string]bool{"youtube": true, "spotify": true, "chatgpt": true, "gemini": true, "claude": true}
 var policyRegions = map[string]bool{"US": true, "HK": true, "JP": true, "SG": true, "TW": true, "KR": true, "UK": true, "DE": true, "CN": true}
 
@@ -389,7 +390,7 @@ func (s *Server) managePolicies(w http.ResponseWriter, r *http.Request) {
 			_ = json.Unmarshal(raw, &batch)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"revision": document.Revision, "policies": document.Policies, "batch": batch})
+		_ = json.NewEncoder(w).Encode(map[string]any{"revision": document.Revision, "policies": document.Policies, "batch": batch, "probe_status": readPolicyProbeStatus()})
 	case http.MethodPut:
 		var payload struct {
 			Revision string        `json:"revision"`
@@ -442,6 +443,7 @@ func (s *Server) managePolicies(w http.ResponseWriter, r *http.Request) {
 type publicPoolNode struct {
 	ID                  string   `json:"id"`
 	Name                string   `json:"name"`
+	SubscriptionIDs     []string `json:"subscription_ids,omitempty"`
 	Source              string   `json:"source"`
 	SourceClass         string   `json:"source_class"`
 	Region              string   `json:"region"`
@@ -506,6 +508,14 @@ func readPublicPool() (publicPool, error) {
 		}
 		if len(node.VerifiedPolicies) > 16 || len(node.CandidatePolicies) > 16 || node.Attempts < 0 || node.Successes < 0 || node.Successes > node.Attempts || node.ConsecutiveFailures < 0 {
 			return publicPool{}, fmt.Errorf("invalid pool health evidence")
+		}
+		if len(node.SubscriptionIDs) > 16 {
+			return publicPool{}, fmt.Errorf("invalid pool subscription ids")
+		}
+		for _, id := range node.SubscriptionIDs {
+			if !subscriptionIDPattern.MatchString(id) {
+				return publicPool{}, fmt.Errorf("invalid pool subscription id")
+			}
 		}
 		if node.Source == "" || len([]rune(node.Source)) > 128 || strings.ContainsAny(node.Source, "\r\n	") {
 			return publicPool{}, fmt.Errorf("invalid pool source")

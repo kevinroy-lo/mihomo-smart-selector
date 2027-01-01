@@ -1,4 +1,5 @@
 import unittest,base64,threading,http.server,urllib.parse as url,json,worker,os
+from unittest.mock import patch
 from worker import *
 from pools import *
 from pools import record as _record
@@ -250,6 +251,46 @@ class Checks(unittest.TestCase):
             self.assertFalse(worker._public_target_resolution(address))
         with patch.object(worker.socket,'getaddrinfo',return_value=[fake,public]):
             self.assertTrue(worker._public_target_resolution(address))
+
+    def test_custom_target_probe_prioritized_over_builtin_services(self):
+        nodes=entries(RAW,'a','US');state={'nodes':{},'sources':{'a':{'class':'公开'}}}
+        for key in nodes:
+            record(state['sources']['a'],state['nodes'].setdefault(key,{}),'base',55,NOW)
+        target=dict(name='X',url='https://x.com',expected_status=200,timeout_ms=3500)
+        target_key=worker._custom_target_key(target)
+        with patch.dict(os.environ,STEWARD_EXPLORATION='off'):
+            jobs=worker.schedule(nodes,state,NOW,budget=2,limit=90,probe_targets={target_key:target})
+        self.assertTrue(any(target==target_key for _,target in jobs),jobs)
+
+    def test_manual_business_batch_prioritizes_target_on_base_healthy(self):
+        nodes=entries(RAW,'a','US');state={'nodes':{},'sources':{'a':{'class':'公开'}}}
+        keys=list(nodes)
+        record(state['sources']['a'],state['nodes'].setdefault(keys[0],{}),'base',55,NOW)
+        target=dict(name='X',url='https://x.com',expected_status=200,timeout_ms=3500)
+        target_key=worker._custom_target_key(target)
+        policy=dict(id='X',name='X',region='',services=[],custom_targets=[target],keep=6,per_source=6,batch_size=12,enabled=True)
+        jobs,total=worker.policy_due_jobs(nodes,state,NOW,policy,budget=12)
+        self.assertEqual(jobs[0],(keys[0],target_key))
+        self.assertIn((keys[1],'base'),jobs)
+
+    def test_openbox_aggregated_source_keeps_discovering_untested_subscriptions(self):
+        sid='ob';state={'nodes':{},'sources':{sid:{
+            'class':'自有','label':'Open-Box 自有订阅',
+            'subscriptions':{'subA':{'id':'subA','name':'A'},'subB':{'id':'subB','name':'B'}},
+            'cache':{},'subscription_nodes':{},
+        }}};nodes={};cache={};owner={}
+        def add(prefix,count,owner_id,healthy):
+            for i in range(count):
+                key=prefix+str(i);proxy=dict(type='http',server='192.0.2.1',port=1000+i,name=key)
+                nodes[key]=(sid,proxy,'US');cache[key]=[sid,proxy,'US'];owner[key]=[owner_id]
+                if healthy:
+                    record(state['sources'][sid],state['nodes'].setdefault(key,{}),'base',60,NOW)
+        add('a',30,'subA',True)
+        add('b',3,'subB',False)
+        state['sources'][sid]['cache']=cache;state['sources'][sid]['subscription_nodes']=owner
+        with patch.dict(os.environ,STEWARD_READY_TARGET='2',STEWARD_EXPLORATION='off'):
+            jobs=worker.schedule(nodes,state,NOW,budget=24,limit=90)
+        self.assertTrue(any(k.startswith('b') and target=='base' for k,target in jobs),jobs)
 
     def test_service(self):
         nodes=entries(RAW,'a');s={};st=dict(nodes={},sources={'a':s})

@@ -34,6 +34,11 @@ func (f *fakePanel) handler(t *testing.T) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/auth/login" {
 			f.logins.Add(1)
+			if r.Header.Get("Origin") == "" || r.Header.Get("Referer") == "" {
+				t.Error("Open-Box login requires same-origin headers")
+				http.Error(w, "cross origin", http.StatusForbidden)
+				return
+			}
 			if f.loginFail {
 				http.Error(w, "bad", http.StatusUnauthorized)
 				return

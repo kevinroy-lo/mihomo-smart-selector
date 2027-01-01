@@ -22,7 +22,7 @@ const emit = defineEmits<{
 type ReceiptStatus = 'waiting' | 'requesting' | 'accepted' | 'failed' | 'gone'
 type Receipt = { id: string; name: string; status: ReceiptStatus; error?: string }
 
-type Tab = 'all' | 'ok' | 'degraded' | 'bad'
+type Tab = 'all' | 'ok' | 'degraded' | 'untested' | 'bad'
 
 const reduced = useReducedMotion()
 const tab = ref<Tab>('all')
@@ -74,12 +74,14 @@ const counts = computed(() => ({
   all: scopedRows.value.length,
   ok: scopedRows.value.filter((s) => s.state === 'ok').length,
   degraded: scopedRows.value.filter((s) => s.state === 'degraded').length,
+  untested: scopedRows.value.filter((s) => s.state === 'untested').length,
   bad: scopedRows.value.filter((s) => s.state === 'dead' || s.state === 'expired').length,
 }))
 const list = computed(() => {
   let rows = scopedRows.value
   if (tab.value === 'ok') rows = rows.filter((s) => s.state === 'ok')
   if (tab.value === 'degraded') rows = rows.filter((s) => s.state === 'degraded')
+  if (tab.value === 'untested') rows = rows.filter((s) => s.state === 'untested')
   if (tab.value === 'bad') rows = rows.filter((s) => s.state === 'dead' || s.state === 'expired')
   return rows
 })
@@ -224,6 +226,7 @@ const TABS: [Tab, string][] = [
   ['all', '全部'],
   ['ok', '可用'],
   ['degraded', '低可用'],
+  ['untested', '未测'],
   ['bad', '无可用节点'],
 ]
 </script>

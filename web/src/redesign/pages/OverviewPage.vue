@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Icon, STATE_LABEL, BIZ_ORDER, BIZ_LABEL, ago, clock, pct } from '../shared'
-import type { SubscriptionsOverview, Publication, Pool, SubscriptionRow } from '../api'
+import type {
+  SubscriptionsOverview,
+  Publication,
+  Pool,
+  SubscriptionRow,
+  PolicyDocument,
+} from '../api'
 import MetricNumber from '../components/MetricNumber.vue'
 
 const props = defineProps<{
@@ -10,6 +16,7 @@ const props = defineProps<{
   pool: Pool | null
   now: number
   loading: boolean
+  policies?: PolicyDocument | null
 }>()
 const emit = defineEmits<{ refresh: []; open: [id: string] }>()
 
@@ -37,6 +44,18 @@ function chanPct(k: string) {
   if (total <= 0) return 0
   return Math.max(0, Math.min(100, Math.round(((counts.value[k] || 0) / total) * 100)))
 }
+function probeCounts(k: string) {
+  return props.policies?.probe_status?.policies?.[k] || null
+}
+function probeNote(k: string): string {
+  const c = probeCounts(k)
+  if (!c) return ''
+  if ((counts.value[k] || 0) > 0) return ''
+  if (c.failed > 0) return `已测未通过 ${c.failed} · 未测 ${c.unmeasured}`
+  if (c.passed > 0) return `已测通过 ${c.passed} · 未发布`
+  if (c.pending > 0) return `待测 ${c.pending} · 未测 ${c.unmeasured}`
+  return `未测 ${c.unmeasured}`
+}
 
 /* ── source health & anomalies ──────────────────────────────────── */
 const healthySubs = computed(
@@ -58,14 +77,9 @@ const ISSUE_META: Record<IssueKind, { label: string; hint: string }> = {
 function issueKind(s: SubscriptionRow): IssueKind | null {
   if (s.state === 'paused') return null
   if (s.state === 'expired' || (s.expire_at > 0 && s.expire_at <= props.now)) return 'expired'
-  if (
-    s.state === 'dead' ||
-    (s.tested > 0 && s.healthy === 0) ||
-    (!!s.refresh && s.refresh.ok === false && !!s.refresh.error)
-  ) {
-    return 'failed'
-  }
+  if (!!s.refresh && s.refresh.ok === false && !!s.refresh.error) return 'failed'
   if (!s.tested) return 'untested'
+  if (s.state === 'dead' || (s.tested > 0 && s.healthy === 0)) return 'failed'
   return null
 }
 const issues = computed(() =>
@@ -183,7 +197,14 @@ const sorted = computed(() =>
   subs.value
     .slice()
     .sort((a, b) => {
-      const rank: Record<string, number> = { ok: 0, degraded: 1, expired: 2, dead: 3, paused: 4 }
+      const rank: Record<string, number> = {
+        ok: 0,
+        degraded: 1,
+        untested: 2,
+        expired: 3,
+        dead: 4,
+        paused: 5,
+      }
       return (rank[a.state] ?? 9) - (rank[b.state] ?? 9) || b.healthy - a.healthy
     })
     .slice(0, 8),
@@ -353,6 +374,11 @@ const standby = computed(() => props.pool?.standby_total ?? 0)
           <span class="ov-chan-k">{{ BIZ_LABEL[k] }}</span>
           <span class="ov-chan-bar"><i :style="{ width: chanPct(k) + '%' }"></i></span>
           <b><MetricNumber :value="publication ? counts[k] || 0 : null" /></b>
+          <span
+            v-if="probeNote(k)"
+            class="ov-chan-probe"
+            >{{ probeNote(k) }}</span
+          >
         </a>
         <span class="ov-chan-note">{{ bizKinds }}/4 业务覆盖 · 稳定档 {{ stablePct }}%</span>
       </div>
@@ -1096,6 +1122,13 @@ const standby = computed(() => props.pool?.standby_total ?? 0)
   min-width: 14px;
   text-align: right;
 }
+.ov-chan-probe {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
 .ov-chan-note {
   font-family: var(--font-mono);
   font-size: 9.5px;
@@ -1421,6 +1454,9 @@ const standby = computed(() => props.pool?.standby_total ?? 0)
 .ov-dot.expired {
   background: var(--bad);
 }
+.ov-dot.untested {
+  background: var(--accent);
+}
 .ov-dot.paused {
   background: var(--faint);
 }
@@ -1625,6 +1661,9 @@ const standby = computed(() => props.pool?.standby_total ?? 0)
 .ov-state.dead,
 .ov-state.expired {
   color: var(--bad);
+}
+.ov-state.untested {
+  color: var(--accent);
 }
 .ov-msrc-mid {
   display: flex;
